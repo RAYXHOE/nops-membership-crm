@@ -36,6 +36,8 @@ import {
   updatePurchase,
   updateVisit,
   useCoupon,
+  useCouponChecked,
+  restoreWithdrawnMember,
   expireOverdueCoupons,
   listBranches,
   getBranchByCode,
@@ -63,6 +65,8 @@ import { memberRegistrationSchema, memberPhoneSchema, memberBirthDateSchema, mem
 import { getCouponExpiryAt } from "@shared/couponPolicy";
 import { getSepCombo2026ExpiryAt, SEP_COMBO_2026 } from "@shared/septemberComboCampaign";
 import { createMemberProfileToken, verifyMemberProfileToken } from "./memberProfileAuth";
+import { classifyRejoin, REJOIN_NEUTRAL_MESSAGE, REJOIN_REGISTER_MESSAGE } from "@shared/memberRejoinPolicy";
+import { createHash } from "node:crypto";
 import { updateSelfMemberProfile } from "./memberProfileDb";
 import { getMemberProfileEditAvailability } from "@shared/memberProfilePolicy";
 import { requestMemberPhoneLogin, verifyMemberPhoneLogin, requestMemberEmailChange, verifyMemberEmailChange, verifyMemberEmailChangeProof, requestMemberPhoneChange, verifyMemberPhoneChange, verifyMemberPhoneChangeProof } from "./memberContactVerification";
@@ -162,6 +166,19 @@ const staffProcedure = protectedProcedure.use(({ ctx, next }) => {
 });
 
 // ─── Router ───────────────────────────────────────────────────────────────────
+
+// ─── 탈퇴 회원 재이용(본인 확인 후 기존 계정 복구) ─────────────────────────────
+const REJOIN_OTP_PREFIX = "rejoin:";
+const rejoinAttempts = new Map<string, { count: number; first: number }>();
+function rejoinThrottle(key: string, max: number, windowMs: number) {
+  const now = Date.now();
+  const cur = rejoinAttempts.get(key);
+  if (!cur || now - cur.first > windowMs) { rejoinAttempts.set(key, { count: 1, first: now }); return; }
+  cur.count += 1;
+  if (cur.count > max) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "요청이 많습니다. 잠시 후 다시 시도해 주세요." });
+}
+function rejoinOtpKey(email: string) { return (REJOIN_OTP_PREFIX + email.trim().toLowerCase()).slice(0, 320); }
+
 export const appRouter = router({
   system: systemRouter,
 
@@ -192,7 +209,7 @@ export const appRouter = router({
           if (existing.status === "withdrawn") {
             throw new TRPCError({
               code: "CONFLICT",
-              message: "탈퇴한 이력이 있는 이메일입니다. 재가입을 원하시면 매장으로 문의해 주세요.",
+              message: REJOIN_REGISTER_MESSAGE,
             });
           }
           throw new TRPCError({
@@ -207,7 +224,7 @@ export const appRouter = router({
           if (existingByPhone.status === "withdrawn") {
             throw new TRPCError({
               code: "CONFLICT",
-              message: "탈퇴한 이력이 있는 전화번호입니다. 재가입을 원하시면 매장으로 문의해 주세요.",
+              message: REJOIN_REGISTER_MESSAGE,
             });
           }
           throw new TRPCError({
@@ -222,7 +239,7 @@ export const appRouter = router({
           if (existingByNamePhone.status === "withdrawn") {
             throw new TRPCError({
               code: "CONFLICT",
-              message: "탈퇴한 이력이 있는 회원입니다. 재가입을 원하시면 매장으로 문의해 주세요.",
+              message: REJOIN_REGISTER_MESSAGE,
             });
           }
           throw new TRPCError({
@@ -476,6 +493,38 @@ export const appRouter = router({
         return { success: true, memberId: member.id, profileToken };
       }),
 
+    // 탈퇴 회원 재이용 1단계: 본인 확인 코드 발송. 응답은 후보 존재 여부와 무관하게 동일하다(계정 이력 비노출).
+    requestRejoin: publicProcedure
+      .input(z.object({ email: z.string().email().max(320), phone: z.string().max(20).optional() }))
+      .mutation(async ({ input, ctx }) => {
+        const ip = ctx.req.ip ?? ctx.req.socket?.remoteAddress ?? "unknown";
+        const email = input.email.trim().toLowerCase();
+        rejoinThrottle("ip:" + ip, 20, 60 * 60 * 1000);
+        rejoinThrottle("em:" + createHash("sha256").update(email).digest("hex"), 5, 60 * 60 * 1000);
+        const byEmail = await getMemberByEmail(email);
+        const byPhone = input.phone ? await getMemberByPhone(input.phone) : undefined;
+        const decision = classifyRejoin(byEmail, byPhone);
+        if (decision.kind === "send" && byEmail) {
+          // 코드는 계정에 등록된 이메일로만 보낸다. 입력 전화번호는 일치 확인에만 쓴다.
+          const code = String(randomInt(0, 1000000)).padStart(6, "0");
+          await createOtp(rejoinOtpKey(byEmail.email), code);
+          await sendOtpEmail({ to: byEmail.email, name: byEmail.name ?? "회원", code, purpose: "rejoin" });
+        }
+        return { success: true, message: REJOIN_NEUTRAL_MESSAGE };
+      }),
+    // 탈퇴 회원 재이용 2단계: 인증코드 + 명시적 복구 동의가 모두 있어야 기존 계정을 복구한다. 마케팅 동의는 복원하지 않는다.
+    confirmRejoin: publicProcedure
+      .input(z.object({ email: z.string().email().max(320), code: z.string().regex(/^\d{6}$/), confirmRestore: z.literal(true) }))
+      .mutation(async ({ input }) => {
+        const email = input.email.trim().toLowerCase();
+        rejoinThrottle("vf:" + createHash("sha256").update(email).digest("hex"), 5, 10 * 60 * 1000);
+        const member = await getMemberByEmail(email);
+        const valid = member && member.status === "withdrawn" ? await verifyOtpDb(rejoinOtpKey(member.email), input.code) : false;
+        if (!member || !valid) throw new TRPCError({ code: "UNAUTHORIZED", message: "인증코드가 올바르지 않거나 만료되었습니다." });
+        const restored = await restoreWithdrawnMember(member.id, member.email);
+        const profileToken = await createMemberProfileToken(restored.id, restored.email, restored.phone);
+        return { success: true, memberId: restored.id, profileToken, marketingRestored: false };
+      }),
     // Existing registered phone can recover login when the registration email has a typo.
     sendPhoneLoginOtp: publicProcedure
       .input(z.object({ phone: memberPhoneSchema }))
@@ -714,11 +763,13 @@ export const appRouter = router({
     withdraw: publicProcedure
       .input(z.object({
         memberId: z.number(),
+        profileToken: z.string().min(1).max(4096),
         reason: z.string().optional(),
       }))
       .mutation(async ({ input }) => {
         const member = await getMemberById(input.memberId);
         if (!member) throw new TRPCError({ code: "NOT_FOUND", message: "회원을 찾을 수 없습니다." });
+        await verifyMemberProfileToken(input.profileToken, member.id, member.email, member.phone);
         if (member.status === "withdrawn") throw new TRPCError({ code: "BAD_REQUEST", message: "이미 탈퇴한 회원입니다." });
 
         // 마케팅 동의 철회 이력 저장
@@ -1136,25 +1187,11 @@ export const appRouter = router({
         })
       )
       .mutation(async ({ input, ctx }) => {
-        let couponId = input.couponId;
-
-        if (!couponId && input.couponCode) {
-          const coupon = await getCouponByCode(input.couponCode);
-          if (!coupon) throw new TRPCError({ code: "NOT_FOUND", message: "쿠폰을 찾을 수 없습니다." });
-          if (coupon.status !== "active") {
-            throw new TRPCError({ code: "BAD_REQUEST", message: `이미 ${coupon.status === "used" ? "사용된" : "만료된"} 쿠폰입니다.` });
-          }
-          couponId = coupon.id;
-        }
-
-        if (!couponId) throw new TRPCError({ code: "BAD_REQUEST", message: "쿠폰 ID 또는 코드가 필요합니다." });
-
-        // 로그인 직원의 branchCode 자동 기록
+        if (!input.couponId && !input.couponCode) throw new TRPCError({ code: "BAD_REQUEST", message: "쿠폰 ID 또는 코드가 필요합니다." });
         const staffBranchCode = (ctx.user as typeof ctx.user & { branchCode?: string | null }).branchCode ?? null;
-        await useCoupon(couponId, ctx.user.id, input.note, staffBranchCode);
+        await useCouponChecked({ couponId: input.couponId, couponCode: input.couponCode, staffId: ctx.user.id, note: input.note, branchCode: staffBranchCode });
         return { success: true };
       }),
-
     listCouponTemplates: branchAdminProcedure.query(async () => {
       return listCouponTemplates();
     }),
@@ -1235,7 +1272,7 @@ export const appRouter = router({
 
         // 2. 쿠폰 사용 처리 (쿠폰 선택된 경우)
         if (input.couponId) {
-          await useCoupon(input.couponId, ctx.user.id, "체크인 쿠폰 사용", staffBranchCode);
+          await useCouponChecked({ couponId: input.couponId, expectedMemberId: input.memberId, staffId: ctx.user.id, note: "체크인 쿠폰 사용", branchCode: staffBranchCode });
         }
 
         // 3. 구매 이력 + 적립금 (결제 금액 입력된 경우)

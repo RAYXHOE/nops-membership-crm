@@ -9,6 +9,7 @@ import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
 import Register from "./pages/Register";
 import RegisterSuccess from "./pages/RegisterSuccess";
+import Rejoin from "./pages/Rejoin";
 import MyPage from "./pages/MyPage";
 
 // Admin pages
@@ -32,6 +33,7 @@ function Router() {
       <Route path="/register" component={Register} />
       <Route path="/register/success" component={RegisterSuccess} />
       <Route path="/mypage" component={MyPage} />
+      <Route path="/rejoin" component={Rejoin} />
 
       {/* Admin */}
       <Route path="/admin" component={AdminDashboard} />

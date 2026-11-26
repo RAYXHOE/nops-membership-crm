@@ -198,7 +198,7 @@ export default function Register() {
       navigate(`/register/success?memberId=${data.memberId}`);
     },
     onError: (err) => {
-      toast.error(err.message || "가입 중 오류가 발생했습니다.");
+      toast.error(err.message || "가입 중 오류가 발생했습니다.", err.message.includes("/rejoin") ? { action: { label: "계정 복구", onClick: () => navigate("/rejoin") } } : undefined);
     },
   });
 

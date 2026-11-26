@@ -328,7 +328,7 @@ function CouponView({ memberId, profileToken, onProfileToken, onReauthenticate }
             <h3 className="text-sm font-semibold text-red-700">멤버십 탈퇴</h3>
           </div>
           <p className="text-xs text-red-600 leading-relaxed mb-4">
-            탈퇴 시 보유 쿠폰과 적립금이 모두 소멸되며, 동일 연락처로 재가입 시 신규 회원으로 처리됩니다.
+            탈퇴 후에는 쿠폰 사용과 혜택 이용이 중지되고 마케팅 수신 동의가 철회됩니다. 같은 이메일·연락처로는 새 계정이 만들어지지 않으며, 본인 확인 후 기존 계정을 복구해야 합니다. 복구해도 마케팅 동의는 복원되지 않아 다시 동의해야 합니다.
           </p>
           <div className="mb-4">
             <Label className="text-xs text-red-700">탈퇴 사유 (선택)</Label>
@@ -338,8 +338,8 @@ function CouponView({ memberId, profileToken, onProfileToken, onReauthenticate }
             <Button variant="ghost" size="sm" onClick={() => setShowWithdraw(false)}>취소</Button>
             <Button variant="destructive" size="sm"
               onClick={() => {
-                if (confirm("정말 탈퇴하시겠습니까?\n\n보유 쿠폰과 적립금이 모두 소멸됩니다."))
-                  withdrawMutation.mutate({ memberId, reason: withdrawReason || undefined });
+                if (confirm("정말 탈퇴하시겠습니까?\n\n탈퇴 중에는 쿠폰을 사용할 수 없고, 재이용하려면 본인 확인 후 계정 복구가 필요합니다."))
+                  { if (!profileToken) { toast.info("탈퇴 전 본인인증이 필요합니다."); onReauthenticate(); } else withdrawMutation.mutate({ memberId, profileToken, reason: withdrawReason || undefined }); }
               }}
               disabled={withdrawMutation.isPending}>
               {withdrawMutation.isPending ? "탈퇴 중..." : "탈퇴 확인"}

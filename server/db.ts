@@ -17,6 +17,8 @@ import {
 } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { CORKAGE_REISSUE_DELAY_DAYS } from "@shared/couponPolicy";
+import { evaluateCouponUse, COUPON_USE_MESSAGES } from "@shared/couponUsePolicy";
+import { TRPCError } from "@trpc/server";
 import { SEP_COMBO_2026 } from "@shared/septemberComboCampaign";
 import { getKstDateKey, occasionGrantKey } from "@shared/occasionCouponPolicy";
 
@@ -388,6 +390,64 @@ export async function useCoupon(
       usedBranchCode: branchCode ?? null,
     })
     .where(and(eq(coupons.id, couponId), eq(coupons.status, "active")));
+}
+
+/**
+ * 사용 승인 단일 경로. 쿠폰 행을 잠근 뒤 쿠폰 상태·만료·회원 상태·동의 조건을 검증하고 같은 트랜잭션에서 사용 처리한다.
+ * 쿠폰 행의 조건·만료·grantKey는 변경하지 않는다.
+ */
+export async function useCouponChecked(opts: {
+  couponId?: number;
+  couponCode?: string;
+  expectedMemberId?: number;
+  staffId: number;
+  note?: string;
+  branchCode?: string | null;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("DB not available");
+  return db.transaction(async (tx) => {
+    const found = opts.couponId
+      ? await tx.select().from(coupons).where(eq(coupons.id, opts.couponId)).limit(1)
+      : await tx.select().from(coupons).where(eq(coupons.code, opts.couponCode ?? "")).limit(1);
+    if (!found[0]) throw new TRPCError({ code: "NOT_FOUND", message: COUPON_USE_MESSAGES.COUPON_NOT_FOUND });
+    const [coupon] = await tx.select().from(coupons).where(eq(coupons.id, found[0].id)).limit(1).for("update");
+    const [member] = await tx.select().from(members).where(eq(members.id, coupon.memberId)).limit(1).for("update");
+    const [latest] = await tx
+      .select({ consentType: consentLogs.consentType, consentContent: consentLogs.consentContent })
+      .from(consentLogs)
+      .where(and(eq(consentLogs.memberId, coupon.memberId), sql`${consentLogs.consentType} IN ('marketing','marketing_withdraw')`))
+      .orderBy(desc(consentLogs.id))
+      .limit(1);
+    const verdict = evaluateCouponUse({ coupon, member, latestMarketingLog: latest, now: new Date(), expectedMemberId: opts.expectedMemberId });
+    if (!verdict.ok) {
+      throw new TRPCError({ code: verdict.reason === "COUPON_NOT_FOUND" ? "NOT_FOUND" : "BAD_REQUEST", message: COUPON_USE_MESSAGES[verdict.reason] });
+    }
+    await tx.update(coupons).set({
+      status: "used", usedAt: new Date(), usedByStaffId: opts.staffId, usedNote: opts.note ?? null, usedBranchCode: opts.branchCode ?? null,
+    }).where(and(eq(coupons.id, coupon.id), eq(coupons.status, "active")));
+    return { couponId: coupon.id, memberId: coupon.memberId };
+  });
+}
+
+/**
+ * 본인확인(OTP) 및 명시적 복구 요청 후 호출. status만 withdrawn→active로 바꾼다.
+ * 마케팅·카카오 동의, 쿠폰, 동의 로그는 변경하지 않는다(과거 동의를 현재 동의로 복원하지 않음).
+ */
+export async function restoreWithdrawnMember(memberId: number, verifiedEmail: string) {
+  const db = await getDb();
+  if (!db) throw new Error("DB not available");
+  return db.transaction(async (tx) => {
+    const [member] = await tx.select().from(members).where(eq(members.id, memberId)).limit(1).for("update");
+    if (!member || member.email !== verifiedEmail) throw new TRPCError({ code: "UNAUTHORIZED", message: "본인 확인에 실패했습니다." });
+    if (member.status !== "withdrawn") throw new TRPCError({ code: "BAD_REQUEST", message: "복구 대상 계정이 아닙니다." });
+    const stamp = new Date().toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" });
+    await tx.update(members).set({
+      status: "active",
+      notes: `[${stamp} 본인 확인(이메일 인증) 및 고객 복구 요청으로 계정 복구; 마케팅 동의는 복원하지 않음] ${member.notes ?? ""}`.trim(),
+    }).where(and(eq(members.id, memberId), eq(members.status, "withdrawn")));
+    return { id: member.id, email: member.email, phone: member.phone, name: member.name };
+  });
 }
 
 export async function listAllCoupons(opts?: {

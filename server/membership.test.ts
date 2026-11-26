@@ -36,6 +36,8 @@ vi.mock("./db", () => {
       coupons.find((c) => c.code === code) ?? undefined
     ),
     useCoupon: vi.fn(async () => {}),
+    useCouponChecked: vi.fn(async () => ({ couponId: 1, memberId: 1 })),
+    restoreWithdrawnMember: vi.fn(async () => ({})),
     listMembers: vi.fn(async () => ({ items: [], total: 0 })),
     getMemberById: vi.fn(async () => undefined),
     updateMember: vi.fn(async () => {}),
@@ -262,32 +264,21 @@ describe("권한 분리", () => {
 });
 
 describe("쿠폰 사용 처리", () => {
-  it("관리자가 쿠폰 코드로 사용 처리 성공", async () => {
+  it("관리자가 쿠폰 코드로 사용 처리 시 검증 경로(useCouponChecked)를 거친다", async () => {
     const db = await import("./db");
-    (db.getCouponByCode as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      id: 99,
-      code: "NOBS-TESTCODE",
-      status: "active",
-      memberId: 1,
-    });
-
     const caller = appRouter.createCaller(createAdminCtx());
     const result = await caller.admin.useCoupon({ couponCode: "NOBS-TESTCODE" });
     expect(result.success).toBe(true);
+    expect(db.useCouponChecked).toHaveBeenCalledWith(expect.objectContaining({ couponCode: "NOBS-TESTCODE", staffId: 1 }));
   });
-
-  it("이미 사용된 쿠폰 재사용 시 오류", async () => {
+  it("검증 실패(사용됨·탈퇴 회원 등) 시 오류가 그대로 전달된다", async () => {
     const db = await import("./db");
-    (db.getCouponByCode as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      id: 100,
-      code: "NOBS-USEDCODE",
-      status: "used",
-      memberId: 1,
-    });
-
+    (db.useCouponChecked as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("이미 사용되었거나 만료된 쿠폰입니다."));
     const caller = appRouter.createCaller(createAdminCtx());
-    await expect(
-      caller.admin.useCoupon({ couponCode: "NOBS-USEDCODE" })
-    ).rejects.toThrow("이미 사용된 쿠폰입니다");
+    await expect(caller.admin.useCoupon({ couponCode: "NOBS-USEDCODE" })).rejects.toThrow("이미 사용되었거나");
+  });
+  it("쿠폰 ID·코드 모두 없으면 거부", async () => {
+    const caller = appRouter.createCaller(createAdminCtx());
+    await expect(caller.admin.useCoupon({})).rejects.toThrow();
   });
 });
