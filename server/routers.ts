@@ -1184,13 +1184,14 @@ export const appRouter = router({
           couponId: z.number().optional(),
           couponCode: z.string().optional(),
           note: z.string().optional(),
+          paymentAmount: z.number().int().positive().max(100_000_000).optional(),
         })
       )
       .mutation(async ({ input, ctx }) => {
         if (!input.couponId && !input.couponCode) throw new TRPCError({ code: "BAD_REQUEST", message: "쿠폰 ID 또는 코드가 필요합니다." });
         const staffBranchCode = (ctx.user as typeof ctx.user & { branchCode?: string | null }).branchCode ?? null;
-        await useCouponChecked({ couponId: input.couponId, couponCode: input.couponCode, staffId: ctx.user.id, note: input.note, branchCode: staffBranchCode });
-        return { success: true };
+        const used = await useCouponChecked({ couponId: input.couponId, couponCode: input.couponCode, staffId: ctx.user.id, note: input.note, branchCode: staffBranchCode, paymentAmount: input.paymentAmount });
+        return { success: true, discount: used?.discount ?? 0, finalAmount: used?.finalAmount ?? 0, limited: used?.limited ?? false };
       }),
     listCouponTemplates: branchAdminProcedure.query(async () => {
       return listCouponTemplates();
@@ -1260,8 +1261,14 @@ export const appRouter = router({
       .mutation(async ({ input, ctx }) => {
         const now = new Date();
         const staffBranchCode = (ctx.user as typeof ctx.user & { branchCode?: string | null }).branchCode ?? null;
-
-        // 1. 방문 기록
+        // 1. 쿠폰 사용 처리 먼저 (거부 시 방문·구매를 기록하지 않음). 할인 쿠폰 금액은 서버가 계산한다.
+        let serverFinal: number | undefined;
+        let serverDiscount: number | undefined;
+        if (input.couponId) {
+          const used = await useCouponChecked({ couponId: input.couponId, expectedMemberId: input.memberId, staffId: ctx.user.id, note: "체크인 쿠폰 사용", branchCode: staffBranchCode, paymentAmount: input.amount });
+          if (used?.limited) { serverFinal = used.finalAmount; serverDiscount = used.discount; }
+        }
+        // 2. 방문 기록
         await createVisit({
           memberId: input.memberId,
           visitedAt: now,
@@ -1269,12 +1276,7 @@ export const appRouter = router({
           notes: input.visitNotes,
           recordedByStaffId: ctx.user.id,
         });
-
-        // 2. 쿠폰 사용 처리 (쿠폰 선택된 경우)
-        if (input.couponId) {
-          await useCouponChecked({ couponId: input.couponId, expectedMemberId: input.memberId, staffId: ctx.user.id, note: "체크인 쿠폰 사용", branchCode: staffBranchCode });
-        }
-
+        if (serverFinal !== undefined) { input = { ...input, finalAmount: serverFinal, discountAmount: serverDiscount }; }
         // 3. 구매 이력 + 적립금 (결제 금액 입력된 경우)
         if (input.amount && input.finalAmount) {
           await createPurchase({

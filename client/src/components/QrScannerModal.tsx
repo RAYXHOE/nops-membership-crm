@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { promptCouponPayment } from "@/lib/couponUsePrompt";
 import { Html5Qrcode } from "html5-qrcode";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -153,7 +154,7 @@ export default function QrScannerModal({ open, onClose, onSuccess }: QrScannerMo
   // 사용처리 확정
   const handleConfirmUse = () => {
     if (!couponInfo) return;
-    useCouponMutation.mutate({ couponId: couponInfo.id });
+    { const pay = promptCouponPayment(couponInfo as { type: string; discountPercent: number | null }); if (pay) useCouponMutation.mutate({ couponId: couponInfo.id, ...pay }); }
   };
 
   // 초기화

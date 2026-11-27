@@ -18,6 +18,7 @@ import {
 import { ENV } from "./_core/env";
 import { CORKAGE_REISSUE_DELAY_DAYS } from "@shared/couponPolicy";
 import { evaluateCouponUse, COUPON_USE_MESSAGES } from "@shared/couponUsePolicy";
+import { computeCouponDiscount, DISCOUNT_MESSAGES } from "@shared/couponDiscountPolicy";
 import { TRPCError } from "@trpc/server";
 import { SEP_COMBO_2026 } from "@shared/septemberComboCampaign";
 import { getKstDateKey, occasionGrantKey } from "@shared/occasionCouponPolicy";
@@ -403,6 +404,7 @@ export async function useCouponChecked(opts: {
   staffId: number;
   note?: string;
   branchCode?: string | null;
+  paymentAmount?: number;
 }) {
   const db = await getDb();
   if (!db) throw new Error("DB not available");
@@ -423,10 +425,16 @@ export async function useCouponChecked(opts: {
     if (!verdict.ok) {
       throw new TRPCError({ code: verdict.reason === "COUPON_NOT_FOUND" ? "NOT_FOUND" : "BAD_REQUEST", message: COUPON_USE_MESSAGES[verdict.reason] });
     }
-    await tx.update(coupons).set({
-      status: "used", usedAt: new Date(), usedByStaffId: opts.staffId, usedNote: opts.note ?? null, usedBranchCode: opts.branchCode ?? null,
+    const pricing = computeCouponDiscount(coupon, opts.paymentAmount);
+    if (!pricing.ok) throw new TRPCError({ code: "BAD_REQUEST", message: DISCOUNT_MESSAGES[pricing.reason] });
+    const pricingNote = pricing.limited ? `결제 ${opts.paymentAmount}원 · 할인 ${pricing.discount}원(10만원 이상·최대 3만원)` : null;
+    const note = [opts.note, pricingNote].filter(Boolean).join(" | ") || null;
+    const updated = await tx.update(coupons).set({
+      status: "used", usedAt: new Date(), usedByStaffId: opts.staffId, usedNote: note, usedBranchCode: opts.branchCode ?? null,
     }).where(and(eq(coupons.id, coupon.id), eq(coupons.status, "active")));
-    return { couponId: coupon.id, memberId: coupon.memberId };
+    const affected = (updated as unknown as [{ affectedRows?: number }])[0]?.affectedRows;
+    if (affected === 0) throw new TRPCError({ code: "CONFLICT", message: COUPON_USE_MESSAGES.NOT_ACTIVE });
+    return { couponId: coupon.id, memberId: coupon.memberId, limited: pricing.limited, discount: pricing.discount, finalAmount: pricing.finalAmount };
   });
 }
 

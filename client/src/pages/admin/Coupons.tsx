@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { promptCouponPayment } from "@/lib/couponUsePrompt";
 import AdminLayout from "@/components/AdminLayout";
 import QrScannerModal from "@/components/QrScannerModal";
 import OccasionAutomationStatus from "@/components/OccasionAutomationStatus";
@@ -323,7 +324,7 @@ export default function AdminCoupons() {
                   <div className="flex gap-1.5 shrink-0">
                     {coupon.status === "active" && (
                       <Button size="sm" variant="outline" className="text-xs h-8 gap-1"
-                        onClick={() => useCouponMutation.mutate({ couponId: coupon.id })}
+                        onClick={() => { const pay = promptCouponPayment(coupon); if (pay) useCouponMutation.mutate({ couponId: coupon.id, ...pay }); }}
                         disabled={useCouponMutation.isPending}>
                         <CheckCircle2 className="w-3 h-3" />사용처리
                       </Button>
@@ -405,7 +406,7 @@ export default function AdminCoupons() {
                         <div className="flex gap-1.5">
                           {coupon.status === "active" && (
                             <Button size="sm" variant="outline" className="text-xs h-7 gap-1"
-                              onClick={() => useCouponMutation.mutate({ couponId: coupon.id })}
+                              onClick={() => { const pay = promptCouponPayment(coupon); if (pay) useCouponMutation.mutate({ couponId: coupon.id, ...pay }); }}
                               disabled={useCouponMutation.isPending}>
                               <CheckCircle2 className="w-3 h-3" />사용처리
                             </Button>

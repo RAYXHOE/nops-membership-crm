@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import { computeCouponDiscount, isAmountLimitedCoupon, PERCENT_COUPON_TERMS } from "@shared/couponDiscountPolicy";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { getLoginUrl } from "@/const";
@@ -85,6 +86,10 @@ export default function AdminCheckin() {
   };
 
   const activeCoupons = couponsQuery.data?.items ?? [];
+  const selectedCoupon = activeCoupons.find(({ coupon }) => coupon.id === selectedCouponId)?.coupon;
+  const limitedCoupon = selectedCoupon && isAmountLimitedCoupon(selectedCoupon) ? selectedCoupon : null;
+  const pricing = limitedCoupon && amount ? computeCouponDiscount(limitedCoupon, Number(amount)) : null;
+  const pricingBlocked = !!limitedCoupon && !paymentOnly && (!pricing || !pricing.ok);
   const earnPreview = Math.floor(Number(finalAmount || amount || 0) * 0.03 / 100) * 100;
 
   if (loading) {
@@ -281,13 +286,20 @@ export default function AdminCheckin() {
                   onChange={(e) => {
                     setAmount(e.target.value);
                     if (!selectedCouponId) setFinalAmount(e.target.value);
+                    else if (limitedCoupon) { const r = computeCouponDiscount(limitedCoupon, Number(e.target.value)); setFinalAmount(r.ok ? String(r.finalAmount) : ""); }
                   }}
                   className="h-14 text-xl font-mono"
                   autoFocus
                 />
               </div>
 
-              {selectedCouponId && (
+              {limitedCoupon && (
+                <div className={`rounded-xl border p-3 text-sm ${pricing?.ok ? "border-primary/30 bg-primary/5" : "border-red-200 bg-red-50 text-red-700"}`}>
+                  <p className="font-medium">{PERCENT_COUPON_TERMS}</p>
+                  {pricing?.ok ? <p>할인 {pricing.discount.toLocaleString()}원 · 최종 {pricing.finalAmount.toLocaleString()}원 (자동 계산)</p> : <p>{amount ? "10만원 미만은 이 쿠폰을 사용할 수 없습니다. 쿠폰을 해제하거나 금액을 확인해 주세요." : "결제 금액을 입력하면 할인액이 자동 계산됩니다."}</p>}
+                </div>
+              )}
+              {selectedCouponId && !limitedCoupon && (
                 <div>
                   <label className="text-sm font-medium text-foreground mb-2 block">최종 결제 금액 (할인 적용 후)</label>
                   <Input
@@ -314,7 +326,7 @@ export default function AdminCheckin() {
             <Button
               className="w-full h-14 text-base"
               onClick={handleCheckin}
-              disabled={!amount || checkinMutation.isPending}
+              disabled={!amount || pricingBlocked || checkinMutation.isPending}
             >
               {checkinMutation.isPending ? "처리 중..." : "체크인 완료"}
               <CheckCircle2 className="w-5 h-5 ml-2" />

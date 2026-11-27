@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { isAmountLimitedCoupon, PERCENT_COUPON_TERMS } from "@shared/couponDiscountPolicy";
 import { Link, useSearch } from "wouter";
 import { trpc } from "@/lib/trpc";
 import {
@@ -81,7 +82,7 @@ function AnniversarySection({ memberId, current, onUpdated }: { memberId: number
           ) : (
             <p className="text-sm font-medium text-foreground">{displayDate ?? <span className="text-muted-foreground text-xs">미등록</span>}</p>
           )}
-          {!editing && !current && <p className="text-xs text-muted-foreground mt-0.5">날짜 등록·마케팅 수신 동의 후 해당일 정확히 30일 전 15% 쿠폰 발급</p>}
+          {!editing && !current && <p className="text-xs text-muted-foreground mt-0.5">날짜 등록·마케팅 수신 동의 후 해당일 정확히 30일 전 15% 쿠폰 발급 (10만원 이상 결제 시 할인 적용, 최대 3만원 할인)</p>}
           {isLocked && <p className="text-xs text-muted-foreground mt-0.5">가입 후 수정 불가</p>}
         </div>
       </div>
@@ -195,11 +196,11 @@ function CouponView({ memberId, profileToken, onProfileToken, onReauthenticate }
                 <div className="flex-1">
                   <p className="text-sm font-semibold text-amber-800 mb-1">통합 마케팅 동의 시 가입 혜택 쿠폰 발급!</p>
                   <p className="text-xs text-amber-700 leading-relaxed mb-3">
-                    이메일·SMS/LMS·카카오톡 NOPS 채널 정보 수신에 모두 동의하시면 <strong>10% 할인 쿠폰은 즉시 발급</strong>됩니다. <strong>생일·결혼기념일 쿠폰</strong>은 날짜 등록·마케팅 수신 동의 후 해당일 정확히 30일 전 발급·이메일/문자(LMS)로 안내됩니다.
+                    이메일·SMS/LMS·카카오톡 NOPS 채널 정보 수신에 모두 동의하시면 <strong>10% 할인 쿠폰은 즉시 발급</strong>됩니다. <strong>생일·결혼기념일 쿠폰</strong>은 날짜 등록·마케팅 수신 동의 후 해당일 정확히 30일 전 발급·이메일/문자(LMS)로 안내됩니다. 할인 쿠폰은 10만원 이상 결제 시 할인 적용, 최대 3만원 할인됩니다.
                   </p>
                   <button
                     onClick={() => {
-                      if (confirm("이메일·SMS/LMS·카카오톡 NOPS 채널의 마케팅 정보 수신에 동의하시겠습니까?\n\n• 10% 할인 쿠폰 즉시 발급\n• 생일·결혼기념일 쿠폰: 날짜 등록·동의 후 해당일 정확히 30일 전 발급, 발급일부터 365일 유효\n• 해당 발급일이 지났으면 다음 해 해당일의 정확히 30일 전 발급 (과거 미발급 쿠폰 소급 없음)\n• 기념일 쿠폰 이메일·문자(LMS) 안내 (카카오톡 알림은 준비 중)\n• 신메뉴·이벤트·쿠폰 안내 수신")) {
+                      if (confirm("이메일·SMS/LMS·카카오톡 NOPS 채널의 마케팅 정보 수신에 동의하시겠습니까?\n\n• 10% 할인 쿠폰 즉시 발급\n• 할인 쿠폰: 10만원 이상 결제 시 할인 적용, 최대 3만원 할인\n• 생일·결혼기념일 쿠폰: 날짜 등록·동의 후 해당일 정확히 30일 전 발급, 발급일부터 365일 유효\n• 해당 발급일이 지났으면 다음 해 해당일의 정확히 30일 전 발급 (과거 미발급 쿠폰 소급 없음)\n• 기념일 쿠폰 이메일·문자(LMS) 안내 (카카오톡 알림은 준비 중)\n• 신메뉴·이벤트·쿠폰 안내 수신")) {
                         updateMarketingMutation.mutate({ memberId, email: member.email, agreed: true, userAgent: navigator.userAgent });
                       }
                     }}
@@ -254,6 +255,7 @@ function CouponView({ memberId, profileToken, onProfileToken, onReauthenticate }
               <div className="w-full space-y-2 text-sm">
                 <div className="flex justify-between"><span className="text-muted-foreground">종류</span><span className="font-medium"><CouponTypeLabel type={selectedCoupon.type} /></span></div>
                 {selectedCoupon.discountPercent && <div className="flex justify-between"><span className="text-muted-foreground">할인율</span><span className="font-bold text-primary">{selectedCoupon.discountPercent}%</span></div>}
+                {isAmountLimitedCoupon(selectedCoupon) && <div className="flex justify-between gap-4"><span className="text-muted-foreground shrink-0">사용 조건</span><span className="font-medium text-right">{PERCENT_COUPON_TERMS}</span></div>}
                 <div className="flex justify-between"><span className="text-muted-foreground">상태</span><CouponStatusBadge status={selectedCoupon.status} /></div>
                 <div className="flex justify-between"><span className="text-muted-foreground">유효기간</span><span className="font-medium">{new Date(selectedCoupon.expiresAt).toLocaleDateString("ko-KR")}까지</span></div>
               </div>
@@ -270,6 +272,10 @@ function CouponView({ memberId, profileToken, onProfileToken, onReauthenticate }
                     <span className="text-primary mt-0.5 shrink-0">•</span>
                     <span>쿠폰 중복 사용은 불가합니다.</span>
                   </li>
+                  {isAmountLimitedCoupon(selectedCoupon) && <li className="text-xs text-muted-foreground flex items-start gap-1.5">
+                    <span className="text-primary mt-0.5 shrink-0">•</span>
+                    <span>{PERCENT_COUPON_TERMS}</span>
+                  </li>}
                   <li className="text-xs text-muted-foreground flex items-start gap-1.5">
                     <span className="text-primary mt-0.5 shrink-0">•</span>
                     <span>대관 행사 시 쿠폰 사용이 불가합니다.</span>
@@ -426,6 +432,7 @@ function CouponCard({ coupon, onSelect, onCopy, disabled = false }: { coupon: Co
         </div>
         <p className="text-xs text-muted-foreground font-mono">{coupon.code}</p>
         <p className="text-xs text-muted-foreground mt-0.5">{new Date(coupon.expiresAt).toLocaleDateString("ko-KR")}까지</p>
+        {isAmountLimitedCoupon(coupon) && <p className="text-xs text-primary/80 mt-0.5">{PERCENT_COUPON_TERMS}</p>}
       </div>
       <div className="flex flex-col items-end gap-2 shrink-0">
         <CouponStatusBadge status={coupon.status} />

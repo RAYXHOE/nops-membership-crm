@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { promptCouponPayment } from "@/lib/couponUsePrompt";
 import AdminLayout from "@/components/AdminLayout";
 import { trpc } from "@/lib/trpc";
 import { useParams, Link } from "wouter";
@@ -710,7 +711,7 @@ export default function AdminMemberDetail() {
                             size="sm"
                             variant="outline"
                             className="text-xs h-7"
-                            onClick={() => useCouponMutation.mutate({ couponId: coupon.id })}
+                            onClick={() => { const pay = promptCouponPayment(coupon); if (pay) useCouponMutation.mutate({ couponId: coupon.id, ...pay }); }}
                             disabled={useCouponMutation.isPending}
                           >
                             <CheckCircle2 className="w-3 h-3 mr-1" />

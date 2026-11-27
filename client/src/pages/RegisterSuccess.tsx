@@ -39,7 +39,7 @@ export default function RegisterSuccess() {
         </p>
         <p className="text-muted-foreground text-sm leading-relaxed mb-3">
           발급된 쿠폰은 아래 목록과 마이페이지에서 확인해 주세요.<br />
-          가입 10% 할인 쿠폰은 통합 마케팅 동의 시 즉시 발급됩니다.
+          가입 10% 할인 쿠폰은 통합 마케팅 동의 시 즉시 발급됩니다. (할인 쿠폰: 10만원 이상 결제 시 할인 적용, 최대 3만원 할인)
         </p>
         <p className="text-muted-foreground text-xs leading-relaxed mb-8">
           생일·결혼기념일 쿠폰은 날짜 등록·마케팅 수신 동의 후 해당일 정확히 30일 전 발급·이메일/문자(LMS) 안내되며, 발급일부터 365일간 유효합니다.<br />
@@ -79,7 +79,7 @@ export default function RegisterSuccess() {
               </div>
               <div>
                 <p className="text-sm font-semibold text-muted-foreground">마케팅 동의 시 추가 혜택</p>
-                <p className="text-xs text-muted-foreground leading-relaxed">10% 할인 쿠폰 즉시 발급 / 생일·결혼기념일 쿠폰은 날짜 등록·동의 후 해당일 정확히 30일 전 발급·이메일/문자(LMS) 안내 — 마이페이지에서 확인 가능</p>
+                <p className="text-xs text-muted-foreground leading-relaxed">10% 할인 쿠폰 즉시 발급 / 생일·결혼기념일 쿠폰은 날짜 등록·동의 후 해당일 정확히 30일 전 발급·이메일/문자(LMS) 안내 — 할인 쿠폰은 10만원 이상 결제 시 할인 적용, 최대 3만원 할인 — 마이페이지에서 확인 가능</p>
               </div>
             </div>
           )}
