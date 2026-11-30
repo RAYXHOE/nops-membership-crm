@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { computeCouponDiscount, isAmountLimitedCoupon } from "@shared/couponDiscountPolicy";
+beforeAll(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-12-02T03:00:00Z")); });
+afterAll(() => { vi.useRealTimers(); });
 
 const c = (type: string, pct: number | null) => ({ type, discountPercent: pct });
 describe("10만원 이상·최대 3만원 정책", () => {
@@ -27,5 +29,20 @@ describe("10만원 이상·최대 3만원 정책", () => {
   it("정책 외 쿠폰은 제한 없이 기존 방식", () => {
     expect(computeCouponDiscount(c("employee", 30), 50_000)).toMatchObject({ ok: true, limited: false, discount: 15_000 });
     expect(computeCouponDiscount(c("corkage_free", null), undefined)).toMatchObject({ ok: true, limited: false, discount: 0 });
+  });
+});
+
+describe("시행일 2026-12-01 00:00 KST", () => {
+  const before = new Date("2026-11-30T14:59:59Z");
+  const at = new Date("2026-11-30T15:00:00Z");
+  it("시행 전 사용분은 기존 조건(금액 제한 없음)", () => {
+    expect(isAmountLimitedCoupon(c("discount_percent", 10), before)).toBe(false);
+    const r = computeCouponDiscount(c("birthday", 15), 50_000, before);
+    expect(r).toEqual({ ok: true, limited: false, discount: 7_500, finalAmount: 42_500 });
+    expect(computeCouponDiscount(c("discount_percent", 10), 500_000, before)).toMatchObject({ ok: true, discount: 50_000 });
+  });
+  it("시행 시각부터 10만원 이상·최대 3만원", () => {
+    expect(computeCouponDiscount(c("discount_percent", 10), 50_000, at)).toEqual({ ok: false, reason: "BELOW_MINIMUM" });
+    expect(computeCouponDiscount(c("discount_percent", 10), 500_000, at)).toMatchObject({ ok: true, limited: true, discount: 30_000 });
   });
 });

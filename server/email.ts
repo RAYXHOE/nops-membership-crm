@@ -33,7 +33,7 @@ function buildWelcomeEmailHtml(opts: {
       <tr>
         <td style="padding:12px 16px; border-bottom:1px solid #f0ebe3;">
           <strong style="color:#1a1a1a; font-size:14px;">${c.name}</strong>
-          ${c.discountPercent ? `<span style="color:#8b6914; font-weight:700; margin-left:8px;">${c.discountPercent}% 할인</span><br /><span style="color:#888; font-size:11px;">10만원 이상 결제 시 할인 적용, 최대 3만원 할인</span>` : ""}
+          ${c.discountPercent ? `<span style="color:#8b6914; font-weight:700; margin-left:8px;">${c.discountPercent}% 할인</span><br /><span style="color:#888; font-size:11px;">2026.12.1부터 10만원 이상 결제 시 할인 적용, 최대 3만원 할인</span>` : ""}
         </td>
         <td style="padding:12px 16px; border-bottom:1px solid #f0ebe3; text-align:right;">
           <code style="background:#f7f3ee; padding:4px 10px; border-radius:6px; font-family:monospace; font-size:13px; font-weight:700; color:#1a1a1a; letter-spacing:0.1em;">${c.code}</code>
@@ -237,7 +237,7 @@ function buildExpiryReminderHtml(opts: {
       <tr>
         <td style="padding:12px 16px; border-bottom:1px solid #f0ebe3;">
           <strong style="color:#1a1a1a; font-size:14px;">${c.name}</strong>
-          ${c.discountPercent ? `<span style="color:#8b6914; font-weight:700; margin-left:8px;">${c.discountPercent}% 할인</span><br /><span style="color:#888; font-size:11px;">10만원 이상 결제 시 할인 적용, 최대 3만원 할인</span>` : ""}
+          ${c.discountPercent ? `<span style="color:#8b6914; font-weight:700; margin-left:8px;">${c.discountPercent}% 할인</span><br /><span style="color:#888; font-size:11px;">2026.12.1부터 10만원 이상 결제 시 할인 적용, 최대 3만원 할인</span>` : ""}
         </td>
         <td style="padding:12px 16px; border-bottom:1px solid #f0ebe3; text-align:right;">
           <code style="background:#f7f3ee; padding:4px 10px; border-radius:6px; font-family:monospace; font-size:13px; font-weight:700; color:#1a1a1a; letter-spacing:0.1em;">${c.code}</code>
@@ -352,7 +352,7 @@ export async function sendAnniversaryEmail(opts: {
         <tr><td style="padding:40px; text-align:center;">
           <p style="margin:0 0 8px; font-size:32px;">💍</p>
           <h2 style="margin:0 0 12px; font-size:22px; font-weight:800;">${opts.name}님, 결혼기념일을 축하드립니다!</h2>
-          <p style="margin:0 0 32px; font-size:15px; color:#555; line-height:1.7;">특별한 날을 더욱 특별하게 만들어 드리고자<br />${opts.discountPercent}% 할인 쿠폰을 드립니다.<br /><span style="font-size:12px; color:#888;">10만원 이상 결제 시 할인 적용, 최대 3만원 할인</span></p>
+          <p style="margin:0 0 32px; font-size:15px; color:#555; line-height:1.7;">특별한 날을 더욱 특별하게 만들어 드리고자<br />${opts.discountPercent}% 할인 쿠폰을 드립니다.<br /><span style="font-size:12px; color:#888;">2026.12.1부터 10만원 이상 결제 시 할인 적용, 최대 3만원 할인</span></p>
           <div style="background:#faf7f2; border:2px solid #c9a84c; border-radius:12px; padding:24px; display:inline-block; min-width:240px;">
             <p style="margin:0 0 8px; font-size:11px; color:#8b6914; letter-spacing:0.2em; text-transform:uppercase; font-weight:600;">쿠폰 코드</p>
             <code style="font-size:22px; font-weight:800; color:#1a1a1a; letter-spacing:0.15em; font-family:monospace;">${opts.couponCode}</code>
