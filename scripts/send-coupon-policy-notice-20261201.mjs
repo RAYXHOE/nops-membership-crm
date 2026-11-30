@@ -78,7 +78,10 @@ for (const r of rows) {
   targets.push({ id: r.id, name: r.name, email: String(r.email).trim() });
 }
 const done = new Set();
-if (fs.existsSync(LEDGER)) for (const l of fs.readFileSync(LEDGER, "utf8").split("\n").filter(Boolean)) { const o = JSON.parse(l); if (o.memberId) done.add(o.memberId); }
+// 회원별 마지막 상태 기준. 429(한도 초과)는 제공사가 요청 전체를 거부한 확정 미발송이므로 재대상, 그 외 상태는 모두 제외(재전송 금지).
+const last = new Map();
+if (fs.existsSync(LEDGER)) for (const l of fs.readFileSync(LEDGER, "utf8").split("\n").filter(Boolean)) { const o = JSON.parse(l); if (o.memberId) last.set(o.memberId, o); }
+for (const [id, o] of last) if (!(o.state === "failed_or_unknown" && o.status === 429)) done.add(id);
 const pending = targets.filter((t) => !done.has(t.id));
 console.log(JSON.stringify({ mode: MODE, activeRows: rows.length, validUnique: targets.length, alreadyInLedger: done.size, pending: pending.length }));
 if (MODE !== "send") process.exit(0);
@@ -90,7 +93,7 @@ for (let i = 0; i < list.length; i += 100) {
   const chunk = list.slice(i, i + 100);
   // 시도 먼저 기록 → 결과 불명이어도 재전송하지 않음
   for (const t of chunk) append({ memberId: t.id, state: "attempted" });
-  const idem = `${CAMPAIGN}-${chunk[0].id}-${chunk[chunk.length - 1].id}`;
+  const idem = `${CAMPAIGN}-${process.env.RUN_TAG || "r1"}-${chunk[0].id}-${chunk[chunk.length - 1].id}`;
   let res;
   try { res = await postBatch(chunk.map((t) => ({ from: FROM, to: [t.email], subject: SUBJECT, html: html(t.name), text: text(t.name) })), idem); }
   catch (e) { res = { status: 0, body: { message: String(e) } }; }
