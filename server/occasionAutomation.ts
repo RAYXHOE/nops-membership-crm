@@ -2,7 +2,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { createHmac, randomBytes } from 'node:crypto';
 import { getDb } from './db';
 import { members, coupons, couponTemplates, consentLogs, occasionAutomationSettings, occasionNotifications } from '../drizzle/schema';
-import { getDueOccasion, getKstDateKey, occasionGrantKey, type OccasionType } from '@shared/occasionCouponPolicy';
+import { getDueOccasion, getRegistrationBirthdayOccasion, getKstDateKey, occasionGrantKey, type OccasionType } from '@shared/occasionCouponPolicy';
 import { getCouponExpiryAt } from '@shared/couponPolicy';
 import { sendOccasionNotice, readOccasionNoticeDelivery, type OccasionNotice } from './occasionNotification';
 import { occasionSmsPreflight } from './occasionSmsPreflight';
@@ -42,7 +42,45 @@ async function marketingEligible(tx:any,m:any):Promise<boolean>{
  return Boolean(m.marketingConsentAt&&m.marketingConsentContent?.trim()||history[0]?.agreed&&history[0]?.consentContent?.trim());
 }
 
-/** 실제 D-30에만 생성한다. 가입·동의 변경도 이 함수로 들어와 월초 즉시 발급을 우회하지 못한다. */
+/** 호출 측의 회원 행 잠금 아래, 같은 기념일 연도 쿠폰을 한 장만 보장한다. */
+async function ensureOccasionCoupon(tx:any,m:any,type:OccasionType,due:NonNullable<ReturnType<typeof getDueOccasion>>,now:Date,registration=false){
+ const history:Array<typeof coupons.$inferSelect>=await tx.select().from(coupons).where(and(eq(coupons.memberId,m.id),eq(coupons.type,type)));
+ const sameYear=history.filter(c=>sameOccasionYear(c,type,due.occasionYear));
+ let coupon=sameYear.find(c=>c.status==='active'&&!c.usedAt&&new Date(c.expiresAt)>now);
+ if(!coupon&&sameYear.length)return null;
+ if(coupon)return {coupon,issued:0};
+ const template=(await tx.select().from(couponTemplates).where(and(eq(couponTemplates.type,type),eq(couponTemplates.isActive,true))).limit(1))[0];
+ if(!template)return null;
+ const code=(type==='birthday'?'BDAY-':'ANNI-')+randomBytes(6).toString('hex').toUpperCase();
+ const timing=registration?'가입 시 30일 이내 생일':'D-30';
+ await tx.insert(coupons).values({memberId:m.id,templateId:template.id,code,type,name:template.name,discountPercent:template.discountPercent,description:`${due.occasionYear}년 ${type==='birthday'?'생일':'결혼기념일'} ${timing} 쿠폰`,status:'active',issuedAt:now,expiresAt:getCouponExpiryAt(now),birthdayYear:due.occasionYear,grantKey:occasionGrantKey(type,due.occasionYear)});
+ coupon=(await tx.select().from(coupons).where(eq(coupons.code,code)).limit(1))[0];
+ if(!coupon)throw new Error('coupon_insert_unverified');
+ return {coupon,issued:1};
+}
+
+/** 신규 가입 처리에서만 호출. 별도 생일 메시지는 생성하지 않는다. */
+export async function issueRegistrationBirthdayCoupon(memberId:number,registeredAt:Date,registeredBirthDate:Date|string):Promise<{issued:number}>{
+ const due=getRegistrationBirthdayOccasion(registeredBirthDate,registeredAt);
+ if(!due)return {issued:0};
+ const db=await getDb();if(!db)throw new Error('database_unavailable');
+ const settings=await getOccasionSettings();
+ if(!settings?.enabled||getKstDateKey(registeredAt)<dateOnly(settings.startDate))return {issued:0};
+ return db.transaction(async(tx)=>{
+  await tx.execute(sql`SELECT id FROM members WHERE id=${memberId} FOR UPDATE`);
+  const m=(await tx.select().from(members).where(eq(members.id,memberId)).limit(1))[0];
+  if(!m||!m.kakaoMarketingConsent||!await marketingEligible(tx,m))return {issued:0};
+  // DB는 초 단위로 joinedAt을 저장하므로 같은 가입 요청의 시각만 허용한다.
+  if(Math.floor(new Date(m.joinedAt).getTime()/1000)!==Math.floor(registeredAt.getTime()/1000)
+   ||dateOnly(m.birthDate)!==dateOnly(registeredBirthDate))return {issued:0};
+  const latestKakao=(await tx.select().from(consentLogs).where(and(eq(consentLogs.memberId,m.id),sql`${consentLogs.consentType} IN ('kakao_marketing','kakao_marketing_withdraw')`)).orderBy(sql`${consentLogs.createdAt} DESC`,sql`${consentLogs.id} DESC`).limit(1))[0];
+  if(latestKakao&&(latestKakao.consentType==='kakao_marketing_withdraw'||!latestKakao.agreed))return {issued:0};
+  const result=await ensureOccasionCoupon(tx,m,'birthday',due,registeredAt,true);
+  return {issued:result?.issued??0};
+ });
+}
+
+/** 정기 발급·동의 변경은 기존 정확한 D-30 판정만 사용한다. */
 export async function queueMemberOccasions(memberId:number, now=new Date(), onlyType?:OccasionType):Promise<{issued:number;queued:number}>{
  const db=await getDb();if(!db)throw new Error('database_unavailable');
  const settings=await getOccasionSettings();
@@ -54,19 +92,8 @@ export async function queueMemberOccasions(memberId:number, now=new Date(), only
   let issued=0,queued=0;
   for(const type of onlyType?[onlyType]:['birthday','anniversary'] as OccasionType[]){
    const due=getDueOccasion(type==='birthday'?m.birthDate:m.anniversaryDate,now);if(!due)continue;
-   const history=await tx.select().from(coupons).where(and(eq(coupons.memberId,m.id),eq(coupons.type,type)));
-   const sameYear=history.filter(c=>sameOccasionYear(c,type,due.occasionYear));
-   let coupon=sameYear.find(c=>c.status==='active'&&!c.usedAt&&new Date(c.expiresAt)>now);
-   // 이미 사용/만료된 같은 연도 쿠폰도 발급 이력이다. '사용 가능'이라는 거짓 안내나 추가 발급 금지.
-   if(!coupon&&sameYear.length)continue;
-   if(!coupon){
-    const template=(await tx.select().from(couponTemplates).where(and(eq(couponTemplates.type,type),eq(couponTemplates.isActive,true))).limit(1))[0];
-    if(!template)continue;
-    const code=(type==='birthday'?'BDAY-':'ANNI-')+randomBytes(6).toString('hex').toUpperCase();
-    await tx.insert(coupons).values({memberId:m.id,templateId:template.id,code,type,name:template.name,discountPercent:template.discountPercent,description:`${due.occasionYear}년 ${type==='birthday'?'생일':'결혼기념일'} D-30 쿠폰`,status:'active',issuedAt:now,expiresAt:getCouponExpiryAt(now),birthdayYear:due.occasionYear,grantKey:occasionGrantKey(type,due.occasionYear)});
-    coupon=(await tx.select().from(coupons).where(eq(coupons.code,code)).limit(1))[0];
-    if(!coupon)throw new Error('coupon_insert_unverified');issued++;
-   }
+   const ensured=await ensureOccasionCoupon(tx,m,type,due,now);if(!ensured)continue;
+   const {coupon}=ensured;issued+=ensured.issued;
    for(const channel of channels(settings.channelMode)){
     const destination=channel==='sms'?m.phone.replace(/\D/g,''):m.email.trim().toLowerCase();
     const prior=(await tx.select().from(occasionNotifications).where(and(eq(occasionNotifications.memberId,m.id),eq(occasionNotifications.type,type),eq(occasionNotifications.occasionYear,due.occasionYear),eq(occasionNotifications.channel,channel))).limit(1))[0];

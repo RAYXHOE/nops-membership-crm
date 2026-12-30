@@ -2,6 +2,38 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 
+// 명시적 팩터리를 사용해 실제 Resend/Solapi 모듈 초기화 및 고객 발송을 차단한다.
+// 자동 모킹이나 importActual은 키가 없는 환경에서도 실제 모듈을 로드할 수 있다.
+vi.mock("./email", () => ({
+  sendWelcomeEmail: vi.fn(async () => ({ success: true })),
+  sendOtpEmail: vi.fn(async () => ({ success: true })),
+  sendNewInquiryAlertEmail: vi.fn(async () => ({ success: true })),
+}));
+
+vi.mock("./kakao", () => ({
+  sendWelcomeAlimtalk: vi.fn(async () => ({ success: true })),
+}));
+
+// 신규 발급 정책은 별도 테스트에서 검증한다. 여기서는 DB/쿠폰/알림 큐 접근을 금지한다.
+vi.mock("./occasionAutomation", () => ({
+  issueRegistrationBirthdayCoupon: vi.fn(async () => ({ issued: 0 })),
+  queueMemberOccasions: vi.fn(async () => ({ issued: 0, queued: 0 })),
+  queueDueOccasions: vi.fn(async () => ({ issued: 0, queued: 0, scanned: 0, remaining: false })),
+  getOccasionAutomationStatus: vi.fn(async () => ({
+    enabled: false,
+    channelMode: "none",
+    startDate: "2026-11-16",
+    leadDays: 30,
+    queuePolicyVersion: "d30-queue-progress-v2",
+    counts: [],
+    nextStep: "테스트에서 자동화 비활성화",
+  })),
+}));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
 // ─── Mock DB ─────────────────────────────────────────────────────────────────
 vi.mock("./db", () => {
   const members: Record<string, { id: number; email: string; name: string }> = {};

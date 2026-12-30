@@ -39,6 +39,7 @@ vi.mock('../drizzle/schema', () => {
 
 import {
   dispatchOccasionNotifications,
+  issueRegistrationBirthdayCoupon,
   legacyOccasionYear,
   OCCASION_SETTINGS_KEY,
   queueMemberOccasions,
@@ -69,6 +70,9 @@ function matches(row: Row, predicate?: Predicate): boolean {
   if (predicate.kind === 'and') return predicate.conditions.every(condition => matches(row, condition));
   if (predicate.text.includes("IN ('marketing','marketing_withdraw')")) {
     return ['marketing', 'marketing_withdraw'].includes(row.consentType);
+  }
+  if (predicate.text.includes("IN ('kakao_marketing','kakao_marketing_withdraw')")) {
+    return ['kakao_marketing', 'kakao_marketing_withdraw'].includes(row.consentType);
   }
   if (predicate.text.includes('REGEXP_REPLACE')) {
     return row.phone.replace(/\D/g, '') === predicate.values.at(-1);
@@ -148,6 +152,7 @@ function fakeMember(overrides: Row = {}): Row {
   return {
     id: MEMBER_ID, name: '가상 비공개 테스트 고객', status: 'active',
     email: 'fixture.member@example.invalid', phone: '01000000000',
+    joinedAt: NOW, kakaoMarketingConsent: true,
     birthDate: '1990-01-15', anniversaryDate: '2010-01-15',
     marketingConsent: true, marketingConsentAt: new Date('2026-11-01T00:00:00Z'),
     marketingConsentContent: 'FAKE PRIVATE CONSENT FIXTURE ONLY', ...overrides,
@@ -505,5 +510,88 @@ describe('dispatchOccasionNotifications with provider calls fully mocked', () =>
     expect(fixture.tables.occasionNotifications[0]).toMatchObject({ status: 'blocked', reason: 'duplicate_phone', attemptAt: null });
     expect(mocks.preflight).toHaveBeenCalledTimes(1);
     expect(mocks.send).not.toHaveBeenCalled();
+  });
+});
+
+describe('가입 시 생일 30일 이내 즉시 발급 — 외부 발송 없음', () => {
+  const registerBirthday = () => issueRegistrationBirthdayCoupon(MEMBER_ID, NOW, fixture.tables.members[0].birthDate);
+
+  it('D-29 가입 즉시 한 장 발급하고 별도 생일 안내 큐·발송을 추가하지 않음', async () => {
+    enable('email_sms');
+    fixture.tables.members[0].birthDate = '1990-01-14';
+    expect(await registerBirthday()).toEqual({ issued: 1 });
+    expect(await registerBirthday()).toEqual({ issued: 0 });
+    expect(fixture.tables.coupons).toHaveLength(1);
+    expect(fixture.tables.coupons[0]).toMatchObject({ birthdayYear: 2027, grantKey: 'occasion:birthday:2027', issuedAt: NOW, discountPercent: 15 });
+    expect((fixture.tables.coupons[0].expiresAt.getTime() - NOW.getTime()) / 86400000).toBe(365);
+    expect(fixture.tables.occasionNotifications).toHaveLength(0);
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+  it('정확히 D-30 가입 발급과 정기 경로가 겹쳐도 추가 쿠폰은 없음', async () => {
+    enable('email_sms');
+    expect(await registerBirthday()).toEqual({ issued: 1 });
+    expect(await queueMemberOccasions(MEMBER_ID, NOW, 'birthday')).toEqual({ issued: 0, queued: 2 });
+    expect(fixture.tables.coupons).toHaveLength(1);
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+  it('생일 당일 포함, 결혼기념일에는 가입 임박 예외를 적용하지 않음', async () => {
+    enable();
+    fixture.tables.members[0].birthDate = '1990-12-16';
+    fixture.tables.members[0].anniversaryDate = '2010-12-17';
+    expect(await registerBirthday()).toEqual({ issued: 1 });
+    expect(fixture.tables.coupons[0]).toMatchObject({ type: 'birthday', birthdayYear: 2026 });
+    expect(await queueMemberOccasions(MEMBER_ID, NOW, 'anniversary')).toEqual({ issued: 0, queued: 0 });
+  });
+  it('D-31 가입은 미발급하고 기존 정기 D-30에서 발급', async () => {
+    enable();
+    fixture.tables.members[0].birthDate = '1990-01-16';
+    expect(await registerBirthday()).toEqual({ issued: 0 });
+    expect(await queueMemberOccasions(MEMBER_ID, new Date('2026-12-17T01:00:00Z'), 'birthday')).toEqual({ issued: 1, queued: 1 });
+  });
+  it.each([
+    ['마케팅 미동의', { marketingConsent: false }],
+    ['카카오 부분 동의', { kakaoMarketingConsent: false }],
+    ['탈퇴', { status: 'withdrawn' }],
+    ['비활성', { status: 'inactive' }],
+    ['과거 가입', { joinedAt: new Date('2026-12-15T01:00:00Z') }],
+  ])('%s는 신규 가입 즉시 발급 대상 아님', async (_label, fields) => {
+    enable();
+    Object.assign(fixture.tables.members[0], fields);
+    expect(await registerBirthday()).toEqual({ issued: 0 });
+    expect(fixture.tables.coupons).toHaveLength(0);
+    expect(fixture.tables.occasionNotifications).toHaveLength(0);
+  });
+  it('가입 뒤 생일이 변경되면 원래 입력과 불일치하여 발급하지 않음', async () => {
+    enable();
+    fixture.tables.members[0].birthDate = '1990-01-14';
+    expect(await issueRegistrationBirthdayCoupon(MEMBER_ID, NOW, '1990-01-15')).toEqual({ issued: 0 });
+    expect(fixture.tables.coupons).toHaveLength(0);
+  });
+  it.each(['marketing_withdraw', 'kakao_marketing_withdraw'])('최신 %s 철회 이력을 존중', async consentType => {
+    enable();
+    fixture.tables.consentLogs.push({ id: 1, memberId: MEMBER_ID, consentType, agreed: false, consentContent: 'FAKE WITHDRAWAL', createdAt: NOW });
+    expect(await registerBirthday()).toEqual({ issued: 0 });
+    expect(fixture.tables.coupons).toHaveLength(0);
+  });
+  it.each(['active', 'used', 'expired'])('같은 생일 연도 기존 %s 쿠폰은 보존·재발급 없음', async status => {
+    enable();
+    const existing = fakeCoupon({ status, grantKey: null, usedAt: status === 'used' ? NOW : null });
+    fixture.tables.coupons.push(existing);
+    expect(await registerBirthday()).toEqual({ issued: 0 });
+    expect(fixture.tables.coupons).toEqual([existing]);
+    expect(fixture.tables.occasionNotifications).toHaveLength(0);
+  });
+  it('전년도 사용 이력은 다음 생일 연도 신규 발급을 막지 않음', async () => {
+    enable();
+    fixture.tables.coupons.push(fakeCoupon({ birthdayYear: 2026, grantKey: 'occasion:birthday:2026', status: 'used', usedAt: NOW }));
+    expect(await registerBirthday()).toEqual({ issued: 1 });
+    expect(fixture.tables.coupons).toHaveLength(2);
+  });
+  it('자동화 비활성 상태 또는 템플릿 없음에서 발급을 강행하지 않음', async () => {
+    expect(await registerBirthday()).toEqual({ issued: 0 });
+    enable();
+    fixture.tables.couponTemplates.length = 0;
+    expect(await registerBirthday()).toEqual({ issued: 0 });
+    expect(fixture.tables.coupons).toHaveLength(0);
   });
 });

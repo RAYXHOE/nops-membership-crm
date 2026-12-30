@@ -216,7 +216,7 @@ function CouponView({ memberId, profileToken, onProfileToken, onReauthenticate }
           {member.status === "active" && <ProfileEditor key={memberId} memberId={memberId} phone={member.phone} birthDate={member.birthDate} currentEmail={member.email} profileToken={profileToken} onProfileToken={onProfileToken} onUpdated={() => { void memberInfoQuery.refetch(); }} onReauthenticate={onReauthenticate} />}
           <AnniversarySection memberId={memberId} current={(member as typeof member & { anniversaryDate?: string | null }).anniversaryDate ?? null} onUpdated={() => memberInfoQuery.refetch()} />
           <p className="border-t border-border/30 pt-3 text-xs text-muted-foreground leading-relaxed">
-            생일·결혼기념일 쿠폰은 날짜 등록·마케팅 수신 동의 후 해당일 정확히 30일 전에 발급되며, 발급일부터 365일간 유효합니다. 올해 발급일이 지난 후 등록·동의했다면 다음 해 해당일의 정확히 30일 전에 발급됩니다. 과거 미발급 쿠폰은 소급 발급하지 않습니다. 알림은 이메일·문자(LMS)로 안내하며 카카오톡 알림은 준비 중입니다.
+            가입 시 통합 마케팅 수신동의하고 생일이 당일~30일 이내이면 생일 쿠폰도 즉시 발급됩니다. 그 외 생일·결혼기념일은 정확히 30일 전 발급·이메일/문자(LMS) 안내되며, 발급일부터 365일간 유효합니다. 가입 후 날짜 수정·동의 변경은 즉시 발급 대상이 아니며, 이미 지난 생일이나 같은 연도 쿠폰은 소급·중복 발급하지 않습니다. 카카오톡 기념일 알림은 준비 중입니다.
           </p>
         </div>
       )}

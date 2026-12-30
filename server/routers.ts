@@ -58,7 +58,7 @@ import {
 } from "./db";
 import { sendWelcomeEmail, sendOtpEmail, sendNewInquiryAlertEmail } from "./email";
 import { sendWelcomeAlimtalk } from "./kakao";
-import { queueMemberOccasions, queueDueOccasions, getOccasionAutomationStatus } from "./occasionAutomation";
+import { issueRegistrationBirthdayCoupon, queueMemberOccasions, queueDueOccasions, getOccasionAutomationStatus } from "./occasionAutomation";
 import { getDueOccasion } from "@shared/occasionCouponPolicy";
 import { createOtp, verifyOtp as verifyOtpDb } from "./db";
 import { memberRegistrationSchema, memberPhoneSchema, memberBirthDateSchema, memberEmailSchema } from "@shared/memberRegistration";
@@ -313,10 +313,9 @@ export const appRouter = router({
         // 모든 회원: 콜키지 프리 쿠폰 (기본 혜택)
         // 마케팅 동의 회원: 10% 할인 쿠폰 + 생일 15% 쿠폰 추가 발급
 
-        const [discountTemplate, corkageTemplate, birthdayTemplate] = await Promise.all([
+        const [discountTemplate, corkageTemplate] = await Promise.all([
           getCouponTemplateByType("discount_percent"),
           getCouponTemplateByType("corkage_free"),
-          getCouponTemplateByType("birthday"),
         ]);
 
         // 기본 혜택: 콜키지 프리 (모든 회원)
@@ -364,9 +363,19 @@ export const appRouter = router({
 
         }
 
-        // 생일·기념일은 가입 월 즉시 지급하지 않고 정확히 D-30만 처리합니다.
-        if (hasAllMarketingConsents && (getDueOccasion(member.birthDate, now) || getDueOccasion(member.anniversaryDate, now))) {
-          await queueMemberOccasions(member.id, now);
+        // 신규 가입 시 원래 입력한 생일까지 0~30일이면 생일 쿠폰 즉시 발급.
+        // 실패·결과 불명은 재시도하지 않고 기존 가입 완료 처리는 유지합니다.
+        if (hasAllMarketingConsents) {
+          try {
+            await issueRegistrationBirthdayCoupon(member.id, now, input.birthDate);
+          } catch (err) {
+            console.error(`[CouponIssue] Signup birthday issue failed; no retry: memberId=${member.id}`);
+          }
+        }
+
+        // 결혼기념일의 기존 가입 시 D-30 경로만 유지. 생일 정기 예약은 변경하지 않습니다.
+        if (hasAllMarketingConsents && getDueOccasion(member.anniversaryDate, now)) {
+          await queueMemberOccasions(member.id, now, "anniversary");
         }
 
         // 발급된 쿠폰 목록 조회

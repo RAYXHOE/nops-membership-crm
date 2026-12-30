@@ -113,6 +113,25 @@ export function getDueOccasion(
   return { occasionDate, occasionYear, reminderDate: today };
 }
 
+/** 신규 가입 전용: KST 가입일부터 다음 생일까지 0~30일(양 끝 포함). */
+export function getRegistrationBirthdayOccasion(
+  birthDate: Date | string | null,
+  registeredAt: Date,
+): ReturnType<typeof getDueOccasion> {
+  const today = kstDateKey(registeredAt);
+  if (today === null || today < OCCASION_POLICY_START_DATE) return null;
+  const year = Number(today.slice(0, 4));
+  for (const occasionYear of [year, year + 1]) {
+    const occasionDate = getOccasionForYear(birthDate, occasionYear);
+    if (occasionDate === null || occasionDate < today) continue;
+    const days = (new Date(`${occasionDate}T00:00:00.000Z`).getTime()
+      - new Date(`${today}T00:00:00.000Z`).getTime()) / (24 * 60 * 60 * 1000);
+    if (days > OCCASION_LEAD_DAYS) return null;
+    return { occasionDate, occasionYear, reminderDate: today };
+  }
+  return null;
+}
+
 /**
  * 회원별·유형별·기념일 연도별 중복 방지 키 (DB grantKey의 64자 이내).
  * 기존 월초 발급분은 호출 측에서 type + birthdayYear도 대조해야 한다.
