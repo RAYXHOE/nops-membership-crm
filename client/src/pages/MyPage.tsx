@@ -136,7 +136,7 @@ function CouponView({ memberId, profileToken, onProfileToken, onReauthenticate }
   const updateMarketingMutation = trpc.membership.updateMarketingConsent.useMutation({
     onSuccess: (data, variables) => {
       if (variables.agreed) {
-        toast.success(data.couponsIssued > 0 ? "통합 마케팅 동의가 완료되어 가입 혜택 쿠폰이 발급되었습니다." : "통합 마케팅 동의가 완료되었습니다.");
+        toast.success(data.birthdayCouponsIssued > 0 ? "통합 마케팅 동의가 완료되어 생일 쿠폰이 추가 발급되었습니다. 내 쿠폰에서 확인해 주세요." : data.couponsIssued > 0 ? "통합 마케팅 동의가 완료되어 가입 혜택 쿠폰이 발급되었습니다." : "통합 마케팅 동의가 완료되었습니다.");
       } else {
         toast.success("이메일·SMS/LMS·카카오톡 마케팅 수신이 모두 철회되었습니다.");
       }
@@ -196,11 +196,11 @@ function CouponView({ memberId, profileToken, onProfileToken, onReauthenticate }
                 <div className="flex-1">
                   <p className="text-sm font-semibold text-amber-800 mb-1">통합 마케팅 동의 시 가입 혜택 쿠폰 발급!</p>
                   <p className="text-xs text-amber-700 leading-relaxed mb-3">
-                    이메일·SMS/LMS·카카오톡 NOPS 채널 정보 수신에 모두 동의하시면 <strong>10% 할인 쿠폰은 즉시 발급</strong>됩니다. <strong>생일·결혼기념일 쿠폰</strong>은 날짜 등록·마케팅 수신 동의 후 해당일 정확히 30일 전 발급·이메일/문자(LMS)로 안내됩니다. 할인 쿠폰은 2026.12.1부터 10만원 이상 결제 시 할인 적용, 최대 3만원 할인됩니다.
+                    이메일·SMS/LMS·카카오톡 NOPS 채널 정보 수신에 모두 동의하시면 <strong>10% 할인 쿠폰은 즉시 발급</strong>됩니다. 가입 당일(KST)에 처음 통합 동의를 완료하고 가입 시 생일이 당일~30일 이내이면 <strong>생일 15% 쿠폰도 즉시 발급</strong>됩니다. 그 외 생일·결혼기념일 쿠폰은 해당일 정확히 30일 전 발급·이메일/문자(LMS)로 안내됩니다. 할인 쿠폰은 2026.12.1부터 10만원 이상 결제 시 할인 적용, 최대 3만원 할인됩니다.
                   </p>
                   <button
                     onClick={() => {
-                      if (confirm("이메일·SMS/LMS·카카오톡 NOPS 채널의 마케팅 정보 수신에 동의하시겠습니까?\n\n• 10% 할인 쿠폰 즉시 발급\n• 할인 쿠폰: 2026.12.1부터 10만원 이상 결제 시 할인 적용, 최대 3만원 할인\n• 생일·결혼기념일 쿠폰: 날짜 등록·동의 후 해당일 정확히 30일 전 발급, 발급일부터 365일 유효\n• 해당 발급일이 지났으면 다음 해 해당일의 정확히 30일 전 발급 (과거 미발급 쿠폰 소급 없음)\n• 기념일 쿠폰 이메일·문자(LMS) 안내 (카카오톡 알림은 준비 중)\n• 신메뉴·이벤트·쿠폰 안내 수신")) {
+                      if (confirm("이메일·SMS/LMS·카카오톡 NOPS 채널의 마케팅 정보 수신에 동의하시겠습니까?\n\n• 10% 할인 쿠폰 즉시 발급\n• 가입 당일(KST) 첫 통합 동의: 가입 시 생일이 당일~30일 이내면 생일 15% 쿠폰 추가 발급\n• 가입 후 본인 정보 수정·철회 후 재동의·계정 복구·가입 다음날 이후 동의는 즉시 생일 발급 제외\n• 할인 쿠폰: 2026.12.1부터 10만원 이상 결제 시 할인 적용, 최대 3만원 할인\n• 그 외 생일·결혼기념일 쿠폰: 정확히 30일 전 발급, 발급일부터 365일 유효\n• 해당 발급일이 지났으면 다음 해 해당일의 정확히 30일 전 발급 (과거 미발급 쿠폰 소급 없음)\n• 기념일 쿠폰 이메일·문자(LMS) 안내 (카카오톡 알림은 준비 중)\n• 신메뉴·이벤트·쿠폰 안내 수신")) {
                         updateMarketingMutation.mutate({ memberId, email: member.email, agreed: true, userAgent: navigator.userAgent });
                       }
                     }}
@@ -216,7 +216,7 @@ function CouponView({ memberId, profileToken, onProfileToken, onReauthenticate }
           {member.status === "active" && <ProfileEditor key={memberId} memberId={memberId} phone={member.phone} birthDate={member.birthDate} currentEmail={member.email} profileToken={profileToken} onProfileToken={onProfileToken} onUpdated={() => { void memberInfoQuery.refetch(); }} onReauthenticate={onReauthenticate} />}
           <AnniversarySection memberId={memberId} current={(member as typeof member & { anniversaryDate?: string | null }).anniversaryDate ?? null} onUpdated={() => memberInfoQuery.refetch()} />
           <p className="border-t border-border/30 pt-3 text-xs text-muted-foreground leading-relaxed">
-            가입 시 통합 마케팅 수신동의하고 생일이 당일~30일 이내이면 생일 쿠폰도 즉시 발급됩니다. 그 외 생일·결혼기념일은 정확히 30일 전 발급·이메일/문자(LMS) 안내되며, 발급일부터 365일간 유효합니다. 가입 후 날짜 수정·동의 변경은 즉시 발급 대상이 아니며, 이미 지난 생일이나 같은 연도 쿠폰은 소급·중복 발급하지 않습니다. 카카오톡 기념일 알림은 준비 중입니다.
+            가입 당일(KST)에 통합 마케팅 수신동의를 처음 완료하고 가입 시 생일이 당일~30일 이내이면 생일 쿠폰도 즉시 발급됩니다. 그 외 생일·결혼기념일은 정확히 30일 전 발급·이메일/문자(LMS) 안내되며, 발급일부터 365일간 유효합니다. 가입 후 본인 정보 수정·철회 후 재동의·계정 복구·가입 다음날 이후 동의는 즉시 발급 대상이 아니며, 이미 지난 생일이나 같은 연도 쿠폰은 소급·중복 발급하지 않습니다. 카카오톡 기념일 알림은 준비 중입니다.
           </p>
         </div>
       )}

@@ -58,7 +58,7 @@ import {
 } from "./db";
 import { sendWelcomeEmail, sendOtpEmail, sendNewInquiryAlertEmail } from "./email";
 import { sendWelcomeAlimtalk } from "./kakao";
-import { issueRegistrationBirthdayCoupon, queueMemberOccasions, queueDueOccasions, getOccasionAutomationStatus } from "./occasionAutomation";
+import { issueRegistrationBirthdayCoupon, issueSameDayConsentBirthdayCoupon, queueMemberOccasions, queueDueOccasions, getOccasionAutomationStatus } from "./occasionAutomation";
 import { getDueOccasion } from "@shared/occasionCouponPolicy";
 import { createOtp, verifyOtp as verifyOtpDb } from "./db";
 import { memberRegistrationSchema, memberPhoneSchema, memberBirthDateSchema, memberEmailSchema } from "@shared/memberRegistration";
@@ -635,7 +635,7 @@ export const appRouter = router({
 
         // 세 채널 통합 상태가 이미 같은 경우만 스킵한다.
         if (member.marketingConsent === input.agreed && member.kakaoMarketingConsent === input.agreed) {
-          return { success: true, couponsIssued: 0, alreadySame: true };
+          return { success: true, couponsIssued: 0, birthdayCouponsIssued: 0, alreadySame: true };
         }
 
         const now = new Date();
@@ -658,6 +658,7 @@ export const appRouter = router({
           consentContent: MARKETING_CONSENT_TEXT,
           ipAddress: undefined,
           userAgent: input.userAgent,
+          createdAt: now,
         });
         await createConsentLog({
           memberId: input.memberId,
@@ -666,9 +667,11 @@ export const appRouter = router({
           consentContent: KAKAO_MARKETING_CONSENT_TEXT,
           ipAddress: undefined,
           userAgent: input.userAgent,
+          createdAt: now,
         });
 
         let couponsIssued = 0;
+        let birthdayCouponsIssued = 0;
 
         // 세 채널을 모두 동의한 경우에만 가입 혜택 쿠폰 자동 발급 (미발급자만)
         if (input.agreed) {
@@ -693,14 +696,23 @@ export const appRouter = router({
             couponsIssued++;
           }
 
-          // 생일·기념일 추가 혜택은 D-30 연간 중복 방지 서비스만 사용합니다.
+          // 동의/로그 저장 후 잠금 아래 최신 상태와 가입 전 생일 스냅샷을 재검증한다.
+          try {
+            const birthday = await issueSameDayConsentBirthdayCoupon(member.id, now, member.birthDate);
+            birthdayCouponsIssued = birthday.issued;
+            couponsIssued += birthday.issued;
+          } catch {
+            console.error("[CouponIssue] Same-day consent birthday issue failed; no retry");
+          }
+
+          // 정확한 D-30 생일·기념일 안내 큐는 기존 경로만 유지한다.
           if (getDueOccasion(member.birthDate, now) || getDueOccasion(member.anniversaryDate, now)) {
             const occasion = await queueMemberOccasions(member.id, now);
             couponsIssued += occasion.issued;
           }
         }
 
-        return { success: true, couponsIssued, alreadySame: false };
+        return { success: true, couponsIssued, birthdayCouponsIssued, alreadySame: false };
       }),
 
     // 카카오톡 광고성 정보 수신 동의 변경 (이메일·SMS 마케팅 동의와 별도 관리)

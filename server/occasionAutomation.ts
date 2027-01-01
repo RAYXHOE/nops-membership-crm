@@ -80,7 +80,44 @@ export async function issueRegistrationBirthdayCoupon(memberId:number,registered
  });
 }
 
-/** 정기 발급·동의 변경은 기존 정확한 D-30 판정만 사용한다. */
+/** 가입 당일 최초 통합 동의 변경에서만 호출. 복구·철회 후 재동의·별도 발송은 제외한다. */
+export async function issueSameDayConsentBirthdayCoupon(memberId:number,consentedAt:Date,birthDateSnapshot:Date|string,issuedAt=new Date()):Promise<{issued:number}>{
+ const consentTime=consentedAt.getTime(),issueTime=issuedAt.getTime();
+ // 자격은 가입일=동의일로 검증한다. 같은 요청의 후속 처리가 자정을 넘겨도 배제하지 않는다.
+ if(!Number.isFinite(consentTime)||!Number.isFinite(issueTime)||consentTime>issueTime)return {issued:0};
+ const db=await getDb();if(!db)throw new Error('database_unavailable');
+ const settings=await getOccasionSettings();
+ if(!settings?.enabled||getKstDateKey(consentedAt)<dateOnly(settings.startDate))return {issued:0};
+ return db.transaction(async(tx)=>{
+  await tx.execute(sql`SELECT id FROM members WHERE id=${memberId} FOR UPDATE`);
+  const m=(await tx.select().from(members).where(eq(members.id,memberId)).limit(1))[0];
+  if(!m||m.status!=='active'||!m.marketingConsent||!m.kakaoMarketingConsent
+   ||m.lastSelfProfileEditAt||m.notes?.includes('계정 복구')
+   ||dateOnly(m.birthDate)!==dateOnly(birthDateSnapshot))return {issued:0};
+  const joinedAt=new Date(m.joinedAt);
+  if(!Number.isFinite(joinedAt.getTime())||joinedAt.getTime()>consentTime
+   ||getKstDateKey(joinedAt)!==getKstDateKey(consentedAt))return {issued:0};
+  // 가입 때의 0~30일 판정 유지. 가입 요청의 초 일치 가드를 느슨하게 하지 않는다.
+  const due=getRegistrationBirthdayOccasion(m.birthDate,joinedAt);if(!due)return {issued:0};
+  const history=await tx.select().from(consentLogs).where(eq(consentLogs.memberId,m.id)).orderBy(sql`${consentLogs.createdAt} DESC`,sql`${consentLogs.id} DESC`);
+  const relevant=history.filter(h=>['marketing','marketing_withdraw','kakao_marketing','kakao_marketing_withdraw'].includes(h.consentType));
+  // 과거 철회 후 복원은 가입 당일이라도 예외를 확대하지 않는다.
+  if(relevant.some(h=>!h.agreed||h.consentType.endsWith('_withdraw')))return {issued:0};
+  for(const [type,at,content] of [
+   ['marketing',m.marketingConsentAt,m.marketingConsentContent],
+   ['kakao_marketing',m.kakaoMarketingConsentAt,m.kakaoMarketingConsentContent],
+  ] as const){
+   const latest=relevant.find(h=>h.consentType===type);
+   const sameRequest=(value:Date|string|null)=>value!=null&&Math.floor(new Date(value).getTime()/1000)===Math.floor(consentTime/1000);
+   if(!latest?.agreed||!content?.trim()||latest.consentContent!==content
+    ||!sameRequest(at)||!sameRequest(latest.createdAt))return {issued:0};
+  }
+  const result=await ensureOccasionCoupon(tx,m,'birthday',due,issuedAt,true);
+  return {issued:result?.issued??0};
+ });
+}
+
+/** 정기 발급·기념일 안내는 기존 정확한 D-30 판정만 사용한다. */
 export async function queueMemberOccasions(memberId:number, now=new Date(), onlyType?:OccasionType):Promise<{issued:number;queued:number}>{
  const db=await getDb();if(!db)throw new Error('database_unavailable');
  const settings=await getOccasionSettings();

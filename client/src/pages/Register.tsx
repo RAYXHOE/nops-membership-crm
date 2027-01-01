@@ -239,14 +239,14 @@ export default function Register() {
             가입 즉시 사용 가능한 <span className="font-semibold text-foreground">"콜키지 프리" 쿠폰</span>과<br />
             이메일·SMS/LMS·카카오톡 NOPS 채널 마케팅 정보 수신 동의 시<br />
             <span className="font-semibold text-foreground">"10% 할인 쿠폰"</span>이 즉시 발급됩니다.<br />
-            가입 시 입력한 생일이 가입일 당일~30일 이내이면<br />
+            가입 당일(KST)에 통합 동의를 처음 완료하고 가입 시 입력한 생일이 당일~30일 이내이면<br />
             <span className="font-semibold text-foreground">"생일 15% 쿠폰"</span>도 즉시 발급됩니다.
           </p>
           <p className="text-muted-foreground text-xs leading-relaxed mt-3">
             할인 쿠폰(가입 10%·생일 15%·결혼기념일 15%)은 2026.12.1부터 10만원 이상 결제 시 할인 적용, 최대 3만원 할인됩니다.<br />
             생일·결혼기념일 쿠폰은 발급일부터 365일간 유효합니다.<br />
             31일 이상 남은 생일과 결혼기념일은 해당일 정확히 30일 전 발급·이메일/문자(LMS)로 안내됩니다.<br />
-            가입 후 날짜 수정·수신동의 변경은 즉시 발급 대상이 아니며, 이미 지난 생일이나 같은 연도 쿠폰은 소급·중복 발급하지 않습니다.
+            가입 후 본인 정보 수정·철회 후 재동의·계정 복구·가입 다음날 이후 동의는 즉시 발급 대상이 아니며, 이미 지난 생일이나 같은 연도 쿠폰은 소급·중복 발급하지 않습니다.
           </p>
         </div>
 

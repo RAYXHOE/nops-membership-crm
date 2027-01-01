@@ -98,7 +98,8 @@ function buildWelcomeEmailHtml(opts: {
               <div style="background:#f0f7ff; border:1px solid #dbeafe; border-radius:12px; padding:16px 20px;">
                 <p style="margin:0 0 4px; font-size:13px; font-weight:700; color:#1d4ed8;">🎂 생일 특별 혜택</p>
                 <p style="margin:0; font-size:13px; color:#374151; line-height:1.6;">
-                  통합 마케팅 수신동의 시, 가입일 기준 생일이 당일~30일 이내이면 <strong>생일 15% 할인 쿠폰</strong>도 즉시 발급됩니다.<br />
+                  가입 당일(KST)에 통합 마케팅 수신동의를 처음 완료하고, 가입 시 입력한 생일이 당일~30일 이내이면 <strong>생일 15% 할인 쿠폰</strong>도 즉시 발급됩니다.<br />
+                  가입 후 본인 정보 수정·철회 후 재동의·계정 복구·가입 다음날 이후 동의는 즉시 생일 발급 대상이 아닙니다.<br />
                   그 외에는 생일의 정확히 30일 전에 발급됩니다. 같은 생일 연도에는 중복 발급하지 않습니다.<br />
                   쿠폰은 마이페이지에서 언제든지 확인하실 수 있습니다.
                 </p>

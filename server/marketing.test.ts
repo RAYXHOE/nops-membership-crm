@@ -1,6 +1,15 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
+import { issueSameDayConsentBirthdayCoupon, queueMemberOccasions } from "./occasionAutomation";
+
+vi.mock("./occasionAutomation", () => ({
+  issueSameDayConsentBirthdayCoupon: vi.fn(async () => ({ issued: 0 })),
+  issueRegistrationBirthdayCoupon: vi.fn(async () => ({ issued: 0 })),
+  queueMemberOccasions: vi.fn(async () => ({ issued: 0, queued: 0 })),
+  queueDueOccasions: vi.fn(),
+  getOccasionAutomationStatus: vi.fn(),
+}));
 
 // ─── DB Mock ──────────────────────────────────────────────────────────────────
 vi.mock("./db", async (importOriginal) => {
@@ -43,7 +52,6 @@ vi.mock("./db", async (importOriginal) => {
     updateVisit: vi.fn(),
     useCoupon: vi.fn(),
     expireOverdueCoupons: vi.fn(),
-    getCouponsByMemberId: vi.fn().mockResolvedValue([]),
   };
 });
 
@@ -91,7 +99,7 @@ describe("membership.updateMarketingConsent", () => {
     vi.clearAllMocks();
   });
 
-  it("통합 동의 시 세 채널을 함께 저장하고 10%만 즉시 발급하며 생일은 D-30으로 제한", async () => {
+  it("통합 동의 시 세 채널을 저장하고 당일 생일 예외 비대상이면 가입 10%만 발급", async () => {
     const db = await import("./db");
     (db.getMemberById as ReturnType<typeof vi.fn>).mockResolvedValue({
       ...mockMember,
@@ -117,7 +125,7 @@ describe("membership.updateMarketingConsent", () => {
     });
 
     expect(result.success).toBe(true);
-    expect(result.couponsIssued).toBe(1); // 가입 10%만. 생일 쿠폰은 D-30에 별도 발급
+    expect(result.couponsIssued).toBe(1); // 당일 예외 비대상은 기존 정기 D-30 유지
     expect(result.alreadySame).toBe(false);
     expect(db.issueCoupon).toHaveBeenCalledTimes(1);
     expect(db.updateMember).toHaveBeenCalledWith(1, expect.objectContaining({
@@ -271,5 +279,83 @@ describe("membership.updateKakaoMarketingConsent", () => {
       email: "test@example.com",
       agreed: true,
     })).rejects.toThrow("본인 확인에 실패했습니다");
+  });
+});
+
+describe('당일 동의 생일 발급 실제 handler wiring', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+  it('가입 17초후 동의 상태와 두 로그 저장 뒤 원래 생일을 전달하고 실제 발급수를 응답', async () => {
+    const db = await import('./db');
+    const consentedAt = new Date('2027-01-01T05:53:15.123Z');
+    vi.useFakeTimers(); vi.setSystemTime(consentedAt);
+    try {
+      vi.mocked(db.getMemberById).mockResolvedValue({ ...mockMember, joinedAt: new Date(consentedAt.getTime() - 17_000), birthDate: new Date('1990-01-15T00:00:00Z') } as any);
+      vi.mocked(db.getCouponsByMemberId).mockResolvedValue([]);
+      vi.mocked(issueSameDayConsentBirthdayCoupon).mockImplementationOnce(async (id, at, birth) => {
+        expect(db.updateMember).toHaveBeenCalledTimes(1);
+        expect(db.createConsentLog).toHaveBeenCalledTimes(2);
+        expect(db.createConsentLog).toHaveBeenNthCalledWith(1, expect.objectContaining({ consentType: 'marketing', createdAt: at }));
+        expect(db.createConsentLog).toHaveBeenNthCalledWith(2, expect.objectContaining({ consentType: 'kakao_marketing', createdAt: at }));
+        expect([id, at, birth]).toEqual([1, consentedAt, new Date('1990-01-15T00:00:00Z')]);
+        return { issued: 1 };
+      });
+      const result = await appRouter.createCaller(createPublicCtx()).membership.updateMarketingConsent({ memberId: 1, email: mockMember.email, agreed: true });
+      expect(result).toMatchObject({ couponsIssued: 2, birthdayCouponsIssued: 1, alreadySame: false });
+      expect(issueSameDayConsentBirthdayCoupon).toHaveBeenCalledTimes(1);
+      expect(queueMemberOccasions).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+  it.each([-1, 1, 2])('DB clock %i초 차이·저장 지연이어도 로그에 앱 요청시각을 명시하여 같은 요청을 보존', async seconds => {
+    const db = await import('./db');
+    const at = new Date('2027-01-01T05:53:15.999Z');
+    vi.useFakeTimers(); vi.setSystemTime(at);
+    try {
+      vi.mocked(db.getMemberById).mockResolvedValue({ ...mockMember, joinedAt: new Date(at.getTime() - 17_000) } as any);
+      vi.mocked(db.getCouponsByMemberId).mockResolvedValue([]);
+      vi.mocked(db.createConsentLog).mockImplementationOnce(async data => {
+        const storedCreatedAt = data.createdAt ?? new Date(at.getTime() + seconds * 1000);
+        expect(storedCreatedAt).toEqual(at);
+        vi.setSystemTime(new Date(at.getTime() + 2_000));
+      });
+      await appRouter.createCaller(createPublicCtx()).membership.updateMarketingConsent({ memberId: 1, email: mockMember.email, agreed: true });
+      expect(db.updateMember).toHaveBeenCalledWith(1, expect.objectContaining({ marketingConsentAt: at, kakaoMarketingConsentAt: at }));
+      expect(db.createConsentLog).toHaveBeenNthCalledWith(2, expect.objectContaining({ createdAt: at }));
+      expect(issueSameDayConsentBirthdayCoupon).toHaveBeenCalledWith(1, at, mockMember.birthDate);
+    } finally { vi.useRealTimers(); }
+  });
+  it('동의 상태가 이미 같거나 철회면 당일 보완을 재호출하지 않음', async () => {
+    const db = await import('./db');
+    vi.mocked(db.getMemberById).mockResolvedValue({ ...mockMember, marketingConsent: true, kakaoMarketingConsent: true } as any);
+    const caller = appRouter.createCaller(createPublicCtx());
+    expect(await caller.membership.updateMarketingConsent({ memberId: 1, email: mockMember.email, agreed: true })).toMatchObject({ alreadySame: true, birthdayCouponsIssued: 0 });
+    expect(db.createConsentLog).not.toHaveBeenCalled();
+    await caller.membership.updateMarketingConsent({ memberId: 1, email: mockMember.email, agreed: false });
+    expect(issueSameDayConsentBirthdayCoupon).not.toHaveBeenCalled();
+  });
+  it('생일 발급 오류는 PII 없는 로그만 남기고 자동 재시도/생일 성공 안내를 하지 않음', async () => {
+    const db = await import('./db');
+    vi.mocked(db.getMemberById).mockResolvedValue(mockMember as any);
+    vi.mocked(db.getCouponsByMemberId).mockResolvedValue([]);
+    vi.mocked(issueSameDayConsentBirthdayCoupon).mockRejectedValueOnce(new Error('PRIVATE MEMBER DETAILS MUST NOT BE LOGGED'));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const result = await appRouter.createCaller(createPublicCtx()).membership.updateMarketingConsent({ memberId: 1, email: mockMember.email, agreed: true });
+      expect(result.birthdayCouponsIssued).toBe(0);
+      expect(issueSameDayConsentBirthdayCoupon).toHaveBeenCalledTimes(1);
+      expect(error).toHaveBeenCalledWith('[CouponIssue] Same-day consent birthday issue failed; no retry');
+    } finally { error.mockRestore(); }
+  });
+  it('정확 D30은 당일 보완과 별개로 기존 큐를 한 번 호출', async () => {
+    const db = await import('./db');
+    const at = new Date('2026-12-30T06:00:00Z');
+    vi.useFakeTimers(); vi.setSystemTime(at);
+    try {
+      vi.mocked(db.getMemberById).mockResolvedValue({ ...mockMember, joinedAt: new Date(at.getTime() - 17_000), birthDate: new Date('1990-01-29T00:00:00Z') } as any);
+      vi.mocked(db.getCouponsByMemberId).mockResolvedValue([]);
+      vi.mocked(issueSameDayConsentBirthdayCoupon).mockResolvedValueOnce({ issued: 1 });
+      await appRouter.createCaller(createPublicCtx()).membership.updateMarketingConsent({ memberId: 1, email: mockMember.email, agreed: true });
+      expect(queueMemberOccasions).toHaveBeenCalledTimes(1);
+      expect(queueMemberOccasions).toHaveBeenCalledWith(1, at);
+    } finally { vi.useRealTimers(); }
   });
 });

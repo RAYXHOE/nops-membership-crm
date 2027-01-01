@@ -40,6 +40,7 @@ vi.mock('../drizzle/schema', () => {
 import {
   dispatchOccasionNotifications,
   issueRegistrationBirthdayCoupon,
+  issueSameDayConsentBirthdayCoupon,
   legacyOccasionYear,
   OCCASION_SETTINGS_KEY,
   queueMemberOccasions,
@@ -593,5 +594,142 @@ describe('가입 시 생일 30일 이내 즉시 발급 — 외부 발송 없음'
     fixture.tables.couponTemplates.length = 0;
     expect(await registerBirthday()).toEqual({ issued: 0 });
     expect(fixture.tables.coupons).toHaveLength(0);
+  });
+});
+
+describe('가입 당일 통합 동의 생일 예외 — 실제 서비스와 메모리 DB', () => {
+  const CONSENT = new Date(NOW.getTime() + 17_000);
+  const ISSUED = new Date(CONSENT.getTime() + 2_000);
+  function seed(consentedAt = CONSENT, joinedAt = NOW) {
+    enable('email_sms');
+    Object.assign(fixture.tables.members[0], {
+      joinedAt, birthDate: '1990-01-14', anniversaryDate: null, lastSelfProfileEditAt: null,
+      marketingConsentAt: consentedAt, kakaoMarketingConsentAt: consentedAt,
+      marketingConsentContent: 'ISOLATED REQUEST', kakaoMarketingConsentContent: 'ISOLATED REQUEST',
+    });
+    fixture.tables.consentLogs.push(...['marketing', 'kakao_marketing'].map((consentType, i) => ({
+      id: i + 10, memberId: MEMBER_ID, consentType, agreed: true,
+      consentContent: 'ISOLATED REQUEST', createdAt: consentedAt,
+    })));
+  }
+  const issue = (consentedAt = CONSENT, birth = '1990-01-14', issuedAt = ISSUED) =>
+    issueSameDayConsentBirthdayCoupon(MEMBER_ID, consentedAt, birth, issuedAt);
+  afterEach(() => {
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.preflight).not.toHaveBeenCalled();
+  });
+  it('가입 17초 뒤 통합 동의 성공, 기존 가입 함수의 초일치 가드 유지, 실제 발급부터365일', async () => {
+    seed();
+    expect(await issueRegistrationBirthdayCoupon(MEMBER_ID, CONSENT, '1990-01-14')).toEqual({ issued: 0 });
+    expect(await issue()).toEqual({ issued: 1 });
+    expect(await issue()).toEqual({ issued: 0 });
+    expect(fixture.tables.coupons).toHaveLength(1);
+    expect(fixture.tables.coupons[0]).toMatchObject({ discountPercent: 15, grantKey: 'occasion:birthday:2027', issuedAt: ISSUED });
+    expect(fixture.tables.coupons[0].expiresAt.getTime() - ISSUED.getTime()).toBe(365 * 86400000);
+    expect(fixture.tables.occasionNotifications).toHaveLength(0);
+    expect(fixture.events.findIndex(e => e.kind === 'lock')).toBeLessThan(fixture.events.findIndex(e => e.kind === 'insert'));
+  });
+  it.each([0, 1, 29, 30])('가입 기준 D-%i inclusive', async days => {
+    seed();
+    const birth = new Date(NOW.getTime() + days * 86400000).toISOString().slice(0, 10);
+    fixture.tables.members[0].birthDate = birth;
+    expect(await issue(CONSENT, birth)).toEqual({ issued: 1 });
+  });
+  it('가입 D31은 동의시점에서도 예외를 확대하지 않음', async () => {
+    seed(); fixture.tables.members[0].birthDate = '1990-01-16';
+    expect(await issue(CONSENT, '1990-01-16')).toEqual({ issued: 0 });
+  });
+  it.each([
+    ['과거 가입', { joinedAt: new Date('2026-12-15T01:00:00Z') }],
+    ['미래 가입', { joinedAt: new Date(CONSENT.getTime() + 1_000) }],
+    ['가입일 불명', { joinedAt: new Date(NaN) }],
+    ['본인 정보 수정', { lastSelfProfileEditAt: NOW }],
+    ['동의 전 생일 수정', { birthDate: '1990-01-13' }],
+    ['탈퇴', { status: 'withdrawn' }],
+    ['비활성', { status: 'inactive' }],
+    ['마케팅 철회', { marketingConsent: false }],
+    ['카카오 철회', { kakaoMarketingConsent: false }],
+    ['다른 요청 마케팅 동의', { marketingConsentAt: NOW }],
+    ['다른 요청 카카오 동의', { kakaoMarketingConsentAt: NOW }],
+    ['근거 없음', { marketingConsentContent: '' }],
+    ['실제 복구 메모', { notes: '[2026. 12. 16. 본인 확인(이메일 인증) 및 고객 복구 요청으로 계정 복구; 마케팅 동의는 복원하지 않음]' }],
+  ])('%s 차단', async (_label, changes) => {
+    seed(); Object.assign(fixture.tables.members[0], changes);
+    expect(await issue()).toEqual({ issued: 0 });
+    expect(fixture.tables.coupons).toHaveLength(0);
+  });
+  it('잠금 사이 생일 스냅샷 변경을 재검증', async () => {
+    seed(); fixture.db.execute.mockImplementationOnce(async () => { fixture.tables.members[0].birthDate = '1990-01-13'; return []; });
+    expect(await issue()).toEqual({ issued: 0 });
+  });
+  it('잠금 사이 동의철회를 재검증', async () => {
+    seed(); fixture.db.execute.mockImplementationOnce(async () => { fixture.tables.members[0].kakaoMarketingConsent = false; return []; });
+    expect(await issue()).toEqual({ issued: 0 });
+  });
+  it.each(['marketing', 'kakao_marketing'])('%s 최신 agreed 로그 필수', async type => {
+    seed(); fixture.tables.consentLogs = fixture.tables.consentLogs.filter(h => h.consentType !== type);
+    expect(await issue()).toEqual({ issued: 0 });
+  });
+  it.each(['marketing_withdraw', 'kakao_marketing_withdraw'])('과거 %s 이후 복원도 차단', async type => {
+    seed(); fixture.tables.consentLogs.push({ id: 1, memberId: MEMBER_ID, consentType: type, agreed: false, createdAt: NOW });
+    expect(await issue()).toEqual({ issued: 0 });
+  });
+  it('최신 철회는 같은 초 id 정렬로도 차단', async () => {
+    seed(); fixture.tables.consentLogs.push({ id: 12, memberId: MEMBER_ID, consentType: 'marketing_withdraw', agreed: false, createdAt: CONSENT });
+    expect(await issue()).toEqual({ issued: 0 });
+  });
+  it.each([-1, 1, 2])('로그 시계 %i초 오차는 임의 허용하지 않고 route 명시시각만 인정', async seconds => {
+    seed(); fixture.tables.consentLogs[0].createdAt = new Date(CONSENT.getTime() + seconds * 1000);
+    expect(await issue()).toEqual({ issued: 0 });
+  });
+  it('가입 직후 초 경계도 DB 초 단위 저장과 요청 동일시각으로 허용', async () => {
+    const joined = new Date('2026-12-16T01:00:00.000Z');
+    const consent = new Date('2026-12-16T01:00:00.999Z');
+    seed(consent, joined);
+    for (const h of fixture.tables.consentLogs) h.createdAt = joined;
+    fixture.tables.members[0].marketingConsentAt = joined;
+    fixture.tables.members[0].kakaoMarketingConsentAt = joined;
+    expect(await issue(consent, '1990-01-14', new Date('2026-12-16T01:00:02Z'))).toEqual({ issued: 1 });
+  });
+  it('KST 자정 다음날 17초 뒤 동의는 차단', async () => {
+    const joined = new Date('2026-12-16T14:59:50Z');
+    const consent = new Date('2026-12-16T15:00:07Z');
+    seed(consent, joined);
+    expect(await issue(consent, '1990-01-14', consent)).toEqual({ issued: 0 });
+  });
+  it('가입 당일 완료한 동의는 후속 발급 처리가 KST 자정을 넘어도 허용', async () => {
+    const joined = new Date('2026-12-16T14:59:40Z');
+    const consent = new Date('2026-12-16T14:59:59Z');
+    const issued = new Date('2026-12-16T15:00:02Z');
+    seed(consent, joined);
+    expect(await issue(consent, '1990-01-14', issued)).toEqual({ issued: 1 });
+    expect(fixture.tables.coupons[0].issuedAt).toEqual(issued);
+    expect(fixture.tables.coupons[0].expiresAt.getTime() - issued.getTime()).toBe(365 * 86400000);
+    expect(fixture.tables.occasionNotifications).toHaveLength(0);
+  });
+  it('UTC 날짜가 달라도 동일 KST 가입일이면 허용', async () => {
+    const joined = new Date('2026-12-15T23:59:50Z');
+    const consent = new Date('2026-12-16T00:00:07Z');
+    seed(consent, joined);
+    expect(await issue(consent, '1990-01-14', consent)).toEqual({ issued: 1 });
+  });
+  it.each(['active', 'used', 'expired', 'elapsed'])('같은 연도 %s 기존 쿠폰 보존', async status => {
+    seed(); const existing = fakeCoupon({ status: status === 'elapsed' ? 'active' : status, grantKey: null,
+      usedAt: status === 'used' ? NOW : null, expiresAt: status === 'elapsed' ? NOW : new Date('2027-12-01T00:00:00Z') });
+    fixture.tables.coupons.push(existing);
+    expect(await issue()).toEqual({ issued: 0 });
+    expect(fixture.tables.coupons).toEqual([existing]);
+  });
+  it.each([true, false])('정기 D30과 순서가 겹쳐도 한장만 발급하고 기존 큐만 생성 (당일먼저=%s)', async sameDayFirst => {
+    seed(); fixture.tables.members[0].birthDate = '1990-01-15';
+    if (sameDayFirst) {
+      expect(await issue(CONSENT, '1990-01-15')).toEqual({ issued: 1 });
+      expect(await queueMemberOccasions(MEMBER_ID, ISSUED, 'birthday')).toEqual({ issued: 0, queued: 2 });
+    } else {
+      expect(await queueMemberOccasions(MEMBER_ID, ISSUED, 'birthday')).toEqual({ issued: 1, queued: 2 });
+      expect(await issue(CONSENT, '1990-01-15')).toEqual({ issued: 0 });
+    }
+    expect(fixture.tables.coupons).toHaveLength(1);
+    expect(fixture.tables.occasionNotifications).toHaveLength(2);
   });
 });
